@@ -1,0 +1,107 @@
+<div class="w-panel">
+  <label class="w-field__label">Rectangle Composer</label>
+
+  <div class="w-field__wrapper">
+    <div class="w-field">
+      <label class="w-field__label" for="rectangle-width">Width (px)</label>
+      <input id="rectangle-width" class="w-field__input" type="number" value="200" min="1" />
+    </div>
+    <div class="w-field">
+      <label class="w-field__label" for="rectangle-height">Height (px)</label>
+      <input id="rectangle-height" class="w-field__input" type="number" value="120" min="1" />
+    </div>
+    <div class="w-field">
+      <label class="w-field__label" for="rectangle-x">X position</label>
+      <input id="rectangle-x" class="w-field__input" type="number" value="50" />
+    </div>
+    <div class="w-field">
+      <label class="w-field__label" for="rectangle-y">Y position</label>
+      <input id="rectangle-y" class="w-field__input" type="number" value="50" />
+    </div>
+    <div class="w-field">
+      <label class="w-field__label" for="rectangle-color">Colour</label>
+      <input id="rectangle-color" class="w-field__input" type="color" value="#ff0000" />
+    </div>
+  </div>
+
+  <canvas id="rectangle-canvas" width="600" height="400" style="border: 1px solid #ccc; display: block; margin: 1rem 0;"></canvas>
+
+  <div class="w-buttons">
+    <button type="button" class="button" id="draw-rectangle">Preview rectangle</button>
+    <button type="button" class="button button-secondary" id="save-rectangle">Save rectangle</button>
+  </div>
+</div>
+
+<script>
+  (function() {
+    const canvas = document.getElementById("rectangle-canvas");
+    if (!canvas) {
+      return;
+    }
+
+    const ctx = canvas.getContext("2d");
+    const widthInput = document.getElementById("rectangle-width");
+    const heightInput = document.getElementById("rectangle-height");
+    const xInput = document.getElementById("rectangle-x");
+    const yInput = document.getElementById("rectangle-y");
+    const colorInput = document.getElementById("rectangle-color");
+    const previewButton = document.getElementById("draw-rectangle");
+    const saveButton = document.getElementById("save-rectangle");
+
+    const drawPreview = () => {
+      const width = parseInt(widthInput.value, 10) || 0;
+      const height = parseInt(heightInput.value, 10) || 0;
+      const posX = parseInt(xInput.value, 10) || 0;
+      const posY = parseInt(yInput.value, 10) || 0;
+      const color = colorInput.value || "#000000";
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = color;
+      ctx.fillRect(posX, posY, width, height);
+    };
+
+    previewButton.addEventListener("click", drawPreview);
+
+    const saveRectangle = () => {
+      drawPreview();
+      const csrfToken = window.wagtailConfig && window.wagtailConfig.CSRF_TOKEN;
+
+      const payload = {
+        width: parseInt(widthInput.value, 10) || 0,
+        height: parseInt(heightInput.value, 10) || 0,
+        pos_x: parseInt(xInput.value, 10) || 0,
+        pos_y: parseInt(yInput.value, 10) || 0,
+        color: colorInput.value || "#000000",
+        canvas_width: canvas.width,
+        canvas_height: canvas.height,
+      };
+
+      fetch(`/admin/rectangle-composer/{{ instance.pk }}/save/`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      })
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error("Unable to save rectangle");
+          }
+          return response.json();
+        })
+        .then((data) => {
+          window.wagtail && window.wagtail.alert && window.wagtail.alert("Rectangle saved", "success");
+          console.log("Saved rectangle", data);
+        })
+        .catch((error) => {
+          console.error(error);
+          window.wagtail && window.wagtail.alert && window.wagtail.alert("Failed to save rectangle", "error");
+        });
+    };
+
+    saveButton.addEventListener("click", saveRectangle);
+
+    drawPreview();
+  })();
+</script>
