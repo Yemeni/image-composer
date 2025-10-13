@@ -9,16 +9,25 @@
     You can move or resize the shape with your mouse – the coordinates will update automatically.
   </p>
 
-  <div class="w-field">
-    <label class="w-field__label" for="asset-composer-upload-{{ instance.id }}">Upload source image</label>
-    <input
-      class="w-field__input"
-      type="file"
-      id="asset-composer-upload-{{ instance.id }}"
-      accept="image/*"
-      data-asset-composer-upload
-    />
-    <small class="help">Images are saved to the Wagtail media library for reuse.</small>
+  <div class="asset-composer__picker">
+    <div class="w-field">
+      <label class="w-field__label" for="asset-composer-upload-{{ instance.id }}">Upload source image</label>
+      <input
+        class="w-field__input"
+        type="file"
+        id="asset-composer-upload-{{ instance.id }}"
+        accept="image/*"
+        data-asset-composer-upload
+      />
+      <small class="help">New files are added to the media library automatically.</small>
+    </div>
+
+    <div class="asset-composer__library">
+      <button type="button" class="button button-small" data-asset-composer-choose>
+        Choose existing image
+      </button>
+      <small class="help">Reuse any image from the media library.</small>
+    </div>
   </div>
 
   <input type="hidden" data-asset-composer-source-id />
@@ -53,6 +62,20 @@
 </div>
 
 <style>
+  .asset-composer__picker {
+    display: grid;
+    gap: 1.5rem;
+    margin: 1rem 0;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+
+  .asset-composer__library {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    justify-content: flex-end;
+  }
+
   .asset-composer__preview {
     margin: 1rem 0;
   }
@@ -102,6 +125,7 @@
     const fieldInputs = panel.querySelectorAll('[data-asset-composer-field]');
     const resetButton = panel.querySelector('[data-asset-composer-reset]');
     const saveButton = panel.querySelector('[data-asset-composer-save]');
+    const chooseButton = panel.querySelector('[data-asset-composer-choose]');
 
     const csrfToken = window.wagtailConfig && window.wagtailConfig.CSRF_TOKEN;
     const maxDimension = 1600;
@@ -145,6 +169,20 @@
       };
     }
 
+    function convertToNatural(metrics) {
+      if (!metrics || !state.naturalWidth || !state.naturalHeight || !fabricCanvas.width || !fabricCanvas.height) {
+        return null;
+      }
+      const scaleX = state.naturalWidth / fabricCanvas.width;
+      const scaleY = state.naturalHeight / fabricCanvas.height;
+      return {
+        left: Math.round(metrics.left * scaleX),
+        top: Math.round(metrics.top * scaleY),
+        width: Math.round(metrics.width * scaleX),
+        height: Math.round(metrics.height * scaleY),
+      };
+    }
+
     function clampRect(rect) {
       if (!rect) {
         return;
@@ -169,21 +207,22 @@
     }
 
     function updateInputsFromRect() {
-      const metrics = normaliseRect(state.rect);
+      const displayMetrics = normaliseRect(state.rect);
+      const naturalMetrics = convertToNatural(displayMetrics);
       fieldInputs.forEach((input) => {
-        if (!metrics) {
+        if (!naturalMetrics) {
           input.value = '';
           return;
         }
         const field = input.getAttribute('data-asset-composer-field');
         if (field === 'pos_x') {
-          input.value = metrics.left;
+          input.value = naturalMetrics.left;
         } else if (field === 'pos_y') {
-          input.value = metrics.top;
+          input.value = naturalMetrics.top;
         } else if (field === 'width') {
-          input.value = metrics.width;
+          input.value = naturalMetrics.width;
         } else if (field === 'height') {
-          input.value = metrics.height;
+          input.value = naturalMetrics.height;
         }
       });
     }
@@ -363,8 +402,7 @@
       }
       try {
         const data = await uploadImage(file);
-        sourceField.value = data.id;
-        setImageFromUrl(data.file_url, data.width, data.height);
+        applySourceImage(data);
         if (window.wagtail && window.wagtail.alert) {
           window.wagtail.alert('Image uploaded to the library.', 'success');
         }
@@ -375,6 +413,58 @@
         }
       }
     });
+
+    async function fetchImageDetails(imageId) {
+      const response = await fetch(`/admin/asset-composer/image/${imageId}/`, {
+        headers: {
+          'X-CSRFToken': csrfToken,
+        },
+      });
+      if (!response.ok) {
+        throw new Error('Unable to load the selected image.');
+      }
+      return response.json();
+    }
+
+    function applySourceImage(data) {
+      if (!data || !data.id || !data.file_url) {
+        throw new Error('Missing image data');
+      }
+      sourceField.value = data.id;
+      setImageFromUrl(data.file_url, data.width, data.height);
+    }
+
+    if (chooseButton) {
+      chooseButton.addEventListener('click', () => {
+        const chooserUrl = (window.chooserUrls && window.chooserUrls.imageChooser) || '/admin/images/chooser/';
+        if (!window.ModalWorkflow) {
+          if (window.wagtail && window.wagtail.alert) {
+            window.wagtail.alert('Image chooser is not available.', 'warning');
+          }
+          return;
+        }
+
+        window.ModalWorkflow({
+          url: chooserUrl,
+          responses: {
+            imageChosen: async (result) => {
+              try {
+                const details = await fetchImageDetails(result.id);
+                applySourceImage(details);
+                if (window.wagtail && window.wagtail.alert) {
+                  window.wagtail.alert('Image loaded from library.', 'success');
+                }
+              } catch (error) {
+                console.error(error);
+                if (window.wagtail && window.wagtail.alert) {
+                  window.wagtail.alert(error.message, 'error');
+                }
+              }
+            },
+          },
+        });
+      });
+    }
 
     resetButton.addEventListener('click', () => {
       clearRectangle();
@@ -390,8 +480,9 @@
         }
         return;
       }
-      const metrics = normaliseRect(state.rect);
-      if (!metrics || metrics.width <= 0 || metrics.height <= 0) {
+      const displayMetrics = normaliseRect(state.rect);
+      const naturalMetrics = convertToNatural(displayMetrics);
+      if (!naturalMetrics || naturalMetrics.width <= 0 || naturalMetrics.height <= 0) {
         if (window.wagtail && window.wagtail.alert) {
           window.wagtail.alert('Draw a rectangle on the canvas before saving.', 'warning');
         }
@@ -403,12 +494,12 @@
       const payload = {
         source_image: parseInt(sourceField.value, 10),
         generated_image: fabricCanvas.toDataURL({ format: 'png' }),
-        width: metrics.width,
-        height: metrics.height,
-        pos_x: metrics.left,
-        pos_y: metrics.top,
-        canvas_width: Math.round(fabricCanvas.width),
-        canvas_height: Math.round(fabricCanvas.height),
+        width: naturalMetrics.width,
+        height: naturalMetrics.height,
+        pos_x: naturalMetrics.left,
+        pos_y: naturalMetrics.top,
+        canvas_width: Math.round(state.naturalWidth || fabricCanvas.width),
+        canvas_height: Math.round(state.naturalHeight || fabricCanvas.height),
         title: uploadInput.files && uploadInput.files[0] ? uploadInput.files[0].name : undefined,
       };
 

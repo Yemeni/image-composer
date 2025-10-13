@@ -19,6 +19,11 @@ urlpatterns = [
         name="asset_composer_upload",
     ),
     path(
+        "admin/asset-composer/image/<int:image_id>/",
+        composer_views.image_details,
+        name="asset_composer_image",
+    ),
+    path(
         "admin/asset-composer/<int:page_id>/save/",
         composer_views.save_composition,
         name="asset_composer_save",

@@ -9,7 +9,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.crypto import get_random_string
 from django.utils.text import slugify
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from wagtail.images import get_image_model
 from wagtail.models import Page
@@ -158,4 +158,27 @@ def save_composition(request, page_id):
             "created_at": composition.created_at.isoformat(),
         },
         status=201,
+    )
+
+
+@login_required
+@require_GET
+def image_details(request, image_id):
+    if not request.user.has_perm("wagtailadmin.access_admin"):
+        return JsonResponse({"error": "Forbidden"}, status=403)
+
+    ImageModel = get_image_model()
+    try:
+        image = ImageModel.objects.get(pk=image_id)
+    except ImageModel.DoesNotExist:
+        return JsonResponse({"error": "Not found"}, status=404)
+
+    return JsonResponse(
+        {
+            "id": image.pk,
+            "title": image.title,
+            "file_url": image.file.url,
+            "width": image.width,
+            "height": image.height,
+        }
     )

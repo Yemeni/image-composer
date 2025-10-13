@@ -68,3 +68,18 @@ class AssetComposerViewTests(TestCase):
         self.assertIsNotNone(composition.generated_image)
         self.assertEqual(composition.width, payload["width"])
         self.assertEqual(composition.position_x, payload["pos_x"])
+
+    def test_image_details_returns_metadata(self):
+        upload_url = reverse("asset_composer_upload")
+        response = self.client.post(upload_url, {"image": self._make_image_file()})
+        self.assertEqual(response.status_code, 200)
+        image_id = response.json()["id"]
+
+        detail_url = reverse("asset_composer_image", args=[image_id])
+        response = self.client.get(detail_url)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["id"], image_id)
+        self.assertIn("file_url", data)
+        self.assertEqual(data["width"], 100)
+        self.assertEqual(data["height"], 80)
