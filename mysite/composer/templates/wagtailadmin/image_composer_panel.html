@@ -5,8 +5,8 @@
 >
   <label class="w-field__label">Exception Image Composer</label>
   <p class="asset-composer__description">
-    Upload or reuse an image, draw a rectangle to highlight the important area, and save it without leaving the editor.
-    The composer stores the raw source alongside the generated overlay so that the asset can be reused and updated centrally.
+    Upload or reuse an image, then <strong>click and drag on the preview</strong> to draw the focus rectangle.
+    The numeric values update automatically—you never need to type coordinates by hand.
   </p>
 
   <div class="w-field">
@@ -30,19 +30,19 @@
   <div class="asset-composer__inputs" hidden data-asset-composer-inputs>
     <div class="w-field">
       <label class="w-field__label" for="asset-composer-x-{{ instance.id }}">Position X</label>
-      <input class="w-field__input" type="number" id="asset-composer-x-{{ instance.id }}" data-asset-composer-field="pos_x" />
+      <input class="w-field__input" type="number" id="asset-composer-x-{{ instance.id }}" data-asset-composer-field="pos_x" readonly />
     </div>
     <div class="w-field">
       <label class="w-field__label" for="asset-composer-y-{{ instance.id }}">Position Y</label>
-      <input class="w-field__input" type="number" id="asset-composer-y-{{ instance.id }}" data-asset-composer-field="pos_y" />
+      <input class="w-field__input" type="number" id="asset-composer-y-{{ instance.id }}" data-asset-composer-field="pos_y" readonly />
     </div>
     <div class="w-field">
       <label class="w-field__label" for="asset-composer-width-{{ instance.id }}">Width</label>
-      <input class="w-field__input" type="number" id="asset-composer-width-{{ instance.id }}" data-asset-composer-field="width" min="1" />
+      <input class="w-field__input" type="number" id="asset-composer-width-{{ instance.id }}" data-asset-composer-field="width" readonly />
     </div>
     <div class="w-field">
       <label class="w-field__label" for="asset-composer-height-{{ instance.id }}">Height</label>
-      <input class="w-field__input" type="number" id="asset-composer-height-{{ instance.id }}" data-asset-composer-field="height" min="1" />
+      <input class="w-field__input" type="number" id="asset-composer-height-{{ instance.id }}" data-asset-composer-field="height" readonly />
     </div>
   </div>
 
@@ -62,6 +62,7 @@
     border: 1px solid var(--color-border-furniture, #ddd);
     background: #f8f8f8;
     display: block;
+    cursor: crosshair;
   }
   .asset-composer__inputs {
     display: grid;

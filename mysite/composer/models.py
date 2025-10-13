@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
@@ -59,3 +61,17 @@ class ImageComposition(Orderable):
 
     def __str__(self) -> str:  # pragma: no cover - human readable output
         return f"Composition for {self.source_image} ({self.width}×{self.height} at {self.position_x},{self.position_y})"
+
+    @property
+    def rect_percentages(self) -> dict[str, float]:
+        """Return rectangle metrics expressed as percentages of the canvas size."""
+
+        if not self.canvas_width or not self.canvas_height:
+            return {"left": 0.0, "top": 0.0, "width": 0.0, "height": 0.0}
+
+        return {
+            "left": (self.position_x / self.canvas_width) * 100,
+            "top": (self.position_y / self.canvas_height) * 100,
+            "width": (self.width / self.canvas_width) * 100,
+            "height": (self.height / self.canvas_height) * 100,
+        }
