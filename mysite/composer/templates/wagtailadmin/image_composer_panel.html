@@ -5,8 +5,8 @@
 >
   <label class="w-field__label">Exception Image Composer</label>
   <p class="asset-composer__description">
-    Upload or reuse an image, then <strong>click and drag on the preview</strong> to draw the focus rectangle.
-    The numeric values update automatically—you never need to type coordinates by hand.
+    Upload or reuse an image, then <strong>click and drag on the canvas</strong> to draw a rectangle.
+    You can move or resize the shape with your mouse – the coordinates will update automatically.
   </p>
 
   <div class="w-field">
@@ -24,7 +24,7 @@
   <input type="hidden" data-asset-composer-source-id />
 
   <div class="asset-composer__preview" data-asset-composer-preview hidden>
-    <canvas data-asset-composer-canvas width="600" height="400"></canvas>
+    <canvas data-asset-composer-canvas width="800" height="450"></canvas>
   </div>
 
   <div class="asset-composer__inputs" hidden data-asset-composer-inputs>
@@ -76,10 +76,19 @@
   }
 </style>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.0/fabric.min.js" integrity="sha512-HhWgPIR7Zsd3fDzfrnI9eU4QuHtX0Q6sY3bg4pKp47JSpM7oTTuSuyD0umWSotXJa1oPBTE5oB1Nxh0PJCnCXw==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script>
   (function () {
-    const panel = document.currentScript.previousElementSibling;
+    let panel = document.currentScript.previousElementSibling;
+    while (panel && (!panel.hasAttribute || !panel.hasAttribute('data-asset-composer'))) {
+      panel = panel.previousElementSibling;
+    }
     if (!panel || !panel.hasAttribute('data-asset-composer')) {
+      return;
+    }
+
+    if (typeof fabric === 'undefined') {
+      console.error('Fabric.js failed to load for the asset composer panel.');
       return;
     }
 
@@ -89,8 +98,7 @@
     const preview = panel.querySelector('[data-asset-composer-preview]');
     const inputsWrapper = panel.querySelector('[data-asset-composer-inputs]');
     const actionsWrapper = panel.querySelector('[data-asset-composer-actions]');
-    const canvas = panel.querySelector('[data-asset-composer-canvas]');
-    const ctx = canvas.getContext('2d');
+    const canvasEl = panel.querySelector('[data-asset-composer-canvas]');
     const fieldInputs = panel.querySelectorAll('[data-asset-composer-field]');
     const resetButton = panel.querySelector('[data-asset-composer-reset]');
     const saveButton = panel.querySelector('[data-asset-composer-save]');
@@ -98,12 +106,18 @@
     const csrfToken = window.wagtailConfig && window.wagtailConfig.CSRF_TOKEN;
     const maxDimension = 1600;
 
+    const fabricCanvas = new fabric.Canvas(canvasEl, {
+      selection: false,
+      backgroundColor: '#f8f8f8',
+    });
+
     const state = {
-      image: null,
-      imageNaturalWidth: 0,
-      imageNaturalHeight: 0,
-      rect: { x: 0, y: 0, width: 0, height: 0 },
+      imageLoaded: false,
+      naturalWidth: 0,
+      naturalHeight: 0,
       drawing: false,
+      startPoint: null,
+      rect: null,
     };
 
     function setHidden(el, hidden) {
@@ -117,181 +131,209 @@
       }
     }
 
-    function redrawCanvas() {
-      if (!ctx) {
+    function normaliseRect(rect) {
+      if (!rect) {
+        return null;
+      }
+      const width = rect.width * rect.scaleX;
+      const height = rect.height * rect.scaleY;
+      return {
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(width),
+        height: Math.round(height),
+      };
+    }
+
+    function clampRect(rect) {
+      if (!rect) {
         return;
       }
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (state.image) {
-        ctx.drawImage(state.image, 0, 0, canvas.width, canvas.height);
+      const metrics = normaliseRect(rect);
+      if (!metrics) {
+        return;
       }
-      if (state.rect.width > 0 && state.rect.height > 0) {
-        ctx.save();
-        ctx.strokeStyle = '#00b0ff';
-        ctx.lineWidth = 2;
-        ctx.fillStyle = 'rgba(0, 176, 255, 0.25)';
-        ctx.fillRect(state.rect.x, state.rect.y, state.rect.width, state.rect.height);
-        ctx.strokeRect(state.rect.x, state.rect.y, state.rect.width, state.rect.height);
-        ctx.restore();
-      }
+      metrics.left = Math.max(0, Math.min(metrics.left, fabricCanvas.width - metrics.width));
+      metrics.top = Math.max(0, Math.min(metrics.top, fabricCanvas.height - metrics.height));
+      metrics.width = Math.max(1, Math.min(metrics.width, fabricCanvas.width - metrics.left));
+      metrics.height = Math.max(1, Math.min(metrics.height, fabricCanvas.height - metrics.top));
+      rect.set({
+        left: metrics.left,
+        top: metrics.top,
+        width: metrics.width,
+        height: metrics.height,
+        scaleX: 1,
+        scaleY: 1,
+      });
+      rect.setCoords();
     }
 
     function updateInputsFromRect() {
+      const metrics = normaliseRect(state.rect);
       fieldInputs.forEach((input) => {
-        const field = input.getAttribute('data-asset-composer-field');
-        if (!field) {
+        if (!metrics) {
+          input.value = '';
           return;
         }
+        const field = input.getAttribute('data-asset-composer-field');
         if (field === 'pos_x') {
-          input.value = Math.round(state.rect.x);
+          input.value = metrics.left;
         } else if (field === 'pos_y') {
-          input.value = Math.round(state.rect.y);
-        } else {
-          input.value = Math.round(state.rect[field]);
+          input.value = metrics.top;
+        } else if (field === 'width') {
+          input.value = metrics.width;
+        } else if (field === 'height') {
+          input.value = metrics.height;
         }
       });
     }
 
-    function updateRectFromInputs() {
-      const nextRect = { ...state.rect };
-      fieldInputs.forEach((input) => {
-        const field = input.getAttribute('data-asset-composer-field');
-        if (!field) {
-          return;
-        }
-        const value = parseInt(input.value, 10);
-        if (Number.isFinite(value)) {
-          if (field === 'pos_x') {
-            nextRect.x = value;
-          } else if (field === 'pos_y') {
-            nextRect.y = value;
-          } else {
-            nextRect[field] = Math.max(0, value);
-          }
-        }
-      });
-      nextRect.width = Math.min(nextRect.width, canvas.width - nextRect.x);
-      nextRect.height = Math.min(nextRect.height, canvas.height - nextRect.y);
-      state.rect = nextRect;
-      redrawCanvas();
-    }
-
-    function normalisePointerEvent(event) {
-      if (event.touches && event.touches.length) {
-        const touch = event.touches[0];
-        return {
-          clientX: touch.clientX,
-          clientY: touch.clientY,
-          preventDefault: () => event.preventDefault(),
-        };
+    function clearRectangle() {
+      if (state.rect) {
+        fabricCanvas.remove(state.rect);
+        state.rect = null;
       }
-      return event;
-    }
-
-    function pointerPosition(evt) {
-      const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
-      return {
-        x: (evt.clientX - rect.left) * scaleX,
-        y: (evt.clientY - rect.top) * scaleY,
-      };
-    }
-
-    function resetRect() {
-      state.rect = { x: 0, y: 0, width: 0, height: 0 };
       updateInputsFromRect();
-      redrawCanvas();
+      fabricCanvas.discardActiveObject();
+      fabricCanvas.requestRenderAll();
     }
 
-    function onCanvasPointerDown(event) {
-      if (!state.image) {
+    function startDrawing(opt) {
+      if (!state.imageLoaded) {
         return;
       }
-      const pointer = normalisePointerEvent(event);
-      pointer.preventDefault && pointer.preventDefault();
+      if (opt.target) {
+        return;
+      }
       state.drawing = true;
-      const position = pointerPosition(pointer);
-      state.rect = { x: position.x, y: position.y, width: 0, height: 0 };
-      updateInputsFromRect();
-      redrawCanvas();
+      state.startPoint = fabricCanvas.getPointer(opt.e);
+      clearRectangle();
+      const rect = new fabric.Rect({
+        left: state.startPoint.x,
+        top: state.startPoint.y,
+        width: 1,
+        height: 1,
+        fill: 'rgba(0, 176, 255, 0.2)',
+        stroke: '#00b0ff',
+        strokeWidth: 2,
+        selectable: false,
+        evented: false,
+        objectCaching: false,
+        originX: 'left',
+        originY: 'top',
+        lockRotation: true,
+      });
+      state.rect = rect;
+      fabricCanvas.add(rect);
+      fabricCanvas.requestRenderAll();
     }
 
-    function onCanvasPointerMove(event) {
-      if (!state.drawing) {
+    function continueDrawing(opt) {
+      if (!state.drawing || !state.rect) {
         return;
       }
-      const pointer = normalisePointerEvent(event);
-      pointer.preventDefault && pointer.preventDefault();
-      const position = pointerPosition(pointer);
-      const width = position.x - state.rect.x;
-      const height = position.y - state.rect.y;
-      const rectData = {
-        x: state.rect.x,
-        y: state.rect.y,
-        width,
-        height,
-      };
+      const pointer = fabricCanvas.getPointer(opt.e);
+      const width = pointer.x - state.startPoint.x;
+      const height = pointer.y - state.startPoint.y;
+
+      let left = state.startPoint.x;
+      let top = state.startPoint.y;
+      let rectWidth = width;
+      let rectHeight = height;
 
       if (width < 0) {
-        rectData.x = state.rect.x + width;
-        rectData.width = Math.abs(width);
+        left = pointer.x;
+        rectWidth = Math.abs(width);
       }
       if (height < 0) {
-        rectData.y = state.rect.y + height;
-        rectData.height = Math.abs(height);
+        top = pointer.y;
+        rectHeight = Math.abs(height);
       }
 
-      rectData.width = Math.min(rectData.width, canvas.width - rectData.x);
-      rectData.height = Math.min(rectData.height, canvas.height - rectData.y);
+      rectWidth = Math.min(rectWidth, fabricCanvas.width - left);
+      rectHeight = Math.min(rectHeight, fabricCanvas.height - top);
+      left = Math.max(0, Math.min(left, fabricCanvas.width - rectWidth));
+      top = Math.max(0, Math.min(top, fabricCanvas.height - rectHeight));
 
-      state.rect = rectData;
+      state.rect.set({ left, top, width: rectWidth, height: rectHeight });
+      state.rect.setCoords();
       updateInputsFromRect();
-      redrawCanvas();
+      fabricCanvas.requestRenderAll();
     }
 
-    function onCanvasPointerUp(event) {
-      if (!state.drawing) {
+    function finishDrawing() {
+      if (!state.drawing || !state.rect) {
         return;
       }
-      const pointer = normalisePointerEvent(event);
-      pointer.preventDefault && pointer.preventDefault();
       state.drawing = false;
+      clampRect(state.rect);
+      state.rect.set({
+        selectable: true,
+        evented: true,
+        hasBorders: true,
+        hasControls: true,
+        lockScalingFlip: true,
+      });
+      state.rect.on('moving', function () {
+        clampRect(state.rect);
+        updateInputsFromRect();
+      });
+      state.rect.on('scaling', function () {
+        clampRect(state.rect);
+        updateInputsFromRect();
+      });
+      fabricCanvas.setActiveObject(state.rect);
       updateInputsFromRect();
-      redrawCanvas();
+      fabricCanvas.requestRenderAll();
     }
 
-    function bindCanvasEvents() {
-      canvas.addEventListener('mousedown', onCanvasPointerDown);
-      canvas.addEventListener('mousemove', onCanvasPointerMove);
-      window.addEventListener('mouseup', onCanvasPointerUp);
-      canvas.addEventListener('touchstart', onCanvasPointerDown, { passive: false });
-      canvas.addEventListener('touchmove', onCanvasPointerMove, { passive: false });
-      window.addEventListener('touchend', onCanvasPointerUp);
-    }
+    fabricCanvas.on('mouse:down', startDrawing);
+    fabricCanvas.on('mouse:move', continueDrawing);
+    fabricCanvas.on('mouse:up', finishDrawing);
+
+    fabricCanvas.on('object:modified', function (event) {
+      if (event.target !== state.rect) {
+        return;
+      }
+      clampRect(state.rect);
+      updateInputsFromRect();
+      fabricCanvas.requestRenderAll();
+    });
 
     function setImageFromUrl(url, naturalWidth, naturalHeight) {
-      const image = new Image();
-      image.crossOrigin = 'anonymous';
-      image.onload = function () {
-        state.image = image;
-        state.imageNaturalWidth = naturalWidth || image.naturalWidth;
-        state.imageNaturalHeight = naturalHeight || image.naturalHeight;
-        const largestSide = Math.max(image.naturalWidth, image.naturalHeight);
-        const scale = largestSide > maxDimension ? maxDimension / largestSide : 1;
-        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-        canvas.style.width = '100%';
-        canvas.style.height = 'auto';
-        setHidden(preview, false);
-        setHidden(inputsWrapper, false);
-        setHidden(actionsWrapper, false);
-        resetRect();
-      };
-      image.onerror = function () {
-        window.wagtail && window.wagtail.alert && window.wagtail.alert('Unable to load the selected image.', 'warning');
-      };
-      image.src = url;
+      fabric.Image.fromURL(
+        url,
+        function (img) {
+          const largestSide = Math.max(img.width, img.height);
+          const scale = largestSide > maxDimension ? maxDimension / largestSide : 1;
+          const displayWidth = Math.max(1, Math.round(img.width * scale));
+          const displayHeight = Math.max(1, Math.round(img.height * scale));
+
+          fabricCanvas.clear();
+          fabricCanvas.setBackgroundColor('#f8f8f8', fabricCanvas.renderAll.bind(fabricCanvas));
+          fabricCanvas.setWidth(displayWidth);
+          fabricCanvas.setHeight(displayHeight);
+          fabricCanvas.setBackgroundImage(
+            img,
+            fabricCanvas.renderAll.bind(fabricCanvas),
+            {
+              scaleX: displayWidth / img.width,
+              scaleY: displayHeight / img.height,
+            }
+          );
+
+          state.imageLoaded = true;
+          state.naturalWidth = naturalWidth || img.width;
+          state.naturalHeight = naturalHeight || img.height;
+          clearRectangle();
+          setHidden(preview, false);
+          setHidden(inputsWrapper, false);
+          setHidden(actionsWrapper, false);
+        },
+        {
+          crossOrigin: 'anonymous',
+        }
+      );
     }
 
     async function uploadImage(file) {
@@ -323,43 +365,50 @@
         const data = await uploadImage(file);
         sourceField.value = data.id;
         setImageFromUrl(data.file_url, data.width, data.height);
-        window.wagtail && window.wagtail.alert && window.wagtail.alert('Image uploaded to the library.', 'success');
+        if (window.wagtail && window.wagtail.alert) {
+          window.wagtail.alert('Image uploaded to the library.', 'success');
+        }
       } catch (error) {
         console.error(error);
-        window.wagtail && window.wagtail.alert && window.wagtail.alert('Failed to upload image.', 'error');
+        if (window.wagtail && window.wagtail.alert) {
+          window.wagtail.alert('Failed to upload image.', 'error');
+        }
       }
     });
 
-    fieldInputs.forEach((input) => {
-      input.addEventListener('change', updateRectFromInputs);
-      input.addEventListener('input', updateRectFromInputs);
-    });
-
     resetButton.addEventListener('click', () => {
-      resetRect();
-      window.wagtail && window.wagtail.alert && window.wagtail.alert('Rectangle cleared.', 'info');
+      clearRectangle();
+      if (window.wagtail && window.wagtail.alert) {
+        window.wagtail.alert('Rectangle cleared.', 'info');
+      }
     });
 
     saveButton.addEventListener('click', async () => {
       if (!sourceField.value) {
-        window.wagtail && window.wagtail.alert && window.wagtail.alert('Upload an image before saving.', 'warning');
+        if (window.wagtail && window.wagtail.alert) {
+          window.wagtail.alert('Upload an image before saving.', 'warning');
+        }
         return;
       }
-      if (state.rect.width <= 0 || state.rect.height <= 0) {
-        window.wagtail && window.wagtail.alert && window.wagtail.alert('Draw a rectangle on the canvas before saving.', 'warning');
+      const metrics = normaliseRect(state.rect);
+      if (!metrics || metrics.width <= 0 || metrics.height <= 0) {
+        if (window.wagtail && window.wagtail.alert) {
+          window.wagtail.alert('Draw a rectangle on the canvas before saving.', 'warning');
+        }
         return;
       }
 
-      redrawCanvas();
+      fabricCanvas.discardActiveObject();
+      fabricCanvas.requestRenderAll();
       const payload = {
         source_image: parseInt(sourceField.value, 10),
-        generated_image: canvas.toDataURL('image/png'),
-        width: Math.round(state.rect.width),
-        height: Math.round(state.rect.height),
-        pos_x: Math.round(state.rect.x),
-        pos_y: Math.round(state.rect.y),
-        canvas_width: canvas.width,
-        canvas_height: canvas.height,
+        generated_image: fabricCanvas.toDataURL({ format: 'png' }),
+        width: metrics.width,
+        height: metrics.height,
+        pos_x: metrics.left,
+        pos_y: metrics.top,
+        canvas_width: Math.round(fabricCanvas.width),
+        canvas_height: Math.round(fabricCanvas.height),
         title: uploadInput.files && uploadInput.files[0] ? uploadInput.files[0].name : undefined,
       };
 
@@ -379,14 +428,16 @@
         }
 
         const data = await response.json();
-        window.wagtail && window.wagtail.alert && window.wagtail.alert('Composition saved to the page.', 'success');
+        if (window.wagtail && window.wagtail.alert) {
+          window.wagtail.alert('Composition saved to the page.', 'success');
+        }
         panel.dispatchEvent(new CustomEvent('asset-composer:saved', { detail: data }));
       } catch (error) {
         console.error(error);
-        window.wagtail && window.wagtail.alert && window.wagtail.alert(error.message || 'Failed to save composition.', 'error');
+        if (window.wagtail && window.wagtail.alert) {
+          window.wagtail.alert(error.message || 'Failed to save composition.', 'error');
+        }
       }
     });
-
-    bindCanvasEvents();
   })();
 </script>
