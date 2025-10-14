@@ -115,7 +115,23 @@
       return;
     }
 
-    const pageId = panel.getAttribute('data-page-id');
+    function resolvePageId() {
+      const direct = panel.getAttribute('data-page-id');
+      if (direct && direct !== 'None') {
+        return direct;
+      }
+
+      const form = panel.closest('form');
+      const action = (form && form.getAttribute('action')) || '';
+      const target = action || window.location.pathname || '';
+      const match = target.match(/\/pages\/(\d+)\//);
+      if (match && match[1]) {
+        return match[1];
+      }
+      return '';
+    }
+
+    const pageId = resolvePageId();
     const uploadInput = panel.querySelector('[data-asset-composer-upload]');
     const sourceField = panel.querySelector('[data-asset-composer-source-id]');
     const preview = panel.querySelector('[data-asset-composer-preview]');
@@ -145,6 +161,11 @@
       rect: null,
       backgroundImage: null,
     };
+
+    if (!pageId && saveButton) {
+      saveButton.disabled = true;
+      saveButton.title = 'Save the page before creating compositions.';
+    }
 
     function setHidden(el, hidden) {
       if (!el) {
@@ -266,6 +287,7 @@
       });
       state.rect = rect;
       fabricCanvas.add(rect);
+      fabricCanvas.bringToFront(rect);
       fabricCanvas.requestRenderAll();
     }
 
@@ -323,6 +345,7 @@
         clampRect(state.rect);
         updateInputsFromRect();
       });
+      fabricCanvas.bringToFront(state.rect);
       fabricCanvas.setActiveObject(state.rect);
       updateInputsFromRect();
       fabricCanvas.requestRenderAll();
@@ -338,58 +361,83 @@
       }
       clampRect(state.rect);
       updateInputsFromRect();
+      fabricCanvas.bringToFront(state.rect);
       fabricCanvas.requestRenderAll();
     });
 
+    function removeAllObjects() {
+      const objects = fabricCanvas.getObjects();
+      objects.slice().forEach((obj) => fabricCanvas.remove(obj));
+      fabricCanvas.discardActiveObject();
+      state.rect = null;
+      fabricCanvas.renderAll();
+    }
+
     function setImageFromUrl(url, naturalWidth, naturalHeight) {
-      fabric.Image.fromURL(
-        url,
-        function (img) {
-          const largestSide = Math.max(img.width, img.height);
-          const scale = largestSide > maxDimension ? maxDimension / largestSide : 1;
-          const displayWidth = Math.max(1, Math.round(img.width * scale));
-          const displayHeight = Math.max(1, Math.round(img.height * scale));
+      let resolvedUrl = url;
+      try {
+        resolvedUrl = new URL(url, window.location.origin).href;
+      } catch (error) {
+        resolvedUrl = url;
+      }
 
-          fabricCanvas.clear();
-          fabricCanvas.setBackgroundColor('#f8f8f8', fabricCanvas.renderAll.bind(fabricCanvas));
-          fabricCanvas.setWidth(displayWidth);
-          fabricCanvas.setHeight(displayHeight);
-
-          if (state.backgroundImage) {
-            fabricCanvas.remove(state.backgroundImage);
-            state.backgroundImage = null;
+      fabric.Image.fromURL(resolvedUrl, function (img) {
+        if (!img) {
+          state.imageLoaded = false;
+          if (window.wagtail && window.wagtail.alert) {
+            window.wagtail.alert('Unable to load the selected image.', 'error');
           }
+          return;
+        }
+        const intrinsicWidth = naturalWidth || img.width;
+        const intrinsicHeight = naturalHeight || img.height;
+        const largestSide = Math.max(intrinsicWidth, intrinsicHeight);
+        const scale = largestSide > maxDimension ? maxDimension / largestSide : 1;
+        const displayWidth = Math.max(1, Math.round(intrinsicWidth * scale));
+        const displayHeight = Math.max(1, Math.round(intrinsicHeight * scale));
 
-          const scaledImage = img.set({
+        removeAllObjects();
+
+        fabricCanvas.setWidth(displayWidth);
+        fabricCanvas.setHeight(displayHeight);
+        fabricCanvas.setBackgroundColor('#f8f8f8', fabricCanvas.renderAll.bind(fabricCanvas));
+
+        img.set({
+          originX: 'left',
+          originY: 'top',
+          selectable: false,
+          evented: false,
+          hoverCursor: 'default',
+        });
+
+        const scaleX = displayWidth / intrinsicWidth;
+        const scaleY = displayHeight / intrinsicHeight;
+
+        fabricCanvas.setBackgroundImage(
+          img,
+          function () {
+            fabricCanvas.renderAll();
+          },
+          {
+            originX: 'left',
+            originY: 'top',
             left: 0,
             top: 0,
-            selectable: false,
-            evented: false,
-            hoverCursor: 'default',
-          });
+            scaleX,
+            scaleY,
+          }
+        );
 
-          const scaleX = displayWidth / img.width;
-          const scaleY = displayHeight / img.height;
-          scaledImage.scaleX = scaleX;
-          scaledImage.scaleY = scaleY;
-
-          fabricCanvas.add(scaledImage);
-          fabricCanvas.sendToBack(scaledImage);
-
-          state.backgroundImage = scaledImage;
-          state.imageLoaded = true;
-          state.naturalWidth = naturalWidth || img.width;
-          state.naturalHeight = naturalHeight || img.height;
-          clearRectangle();
-          setHidden(preview, false);
-          setHidden(inputsWrapper, false);
-          setHidden(actionsWrapper, false);
-          fabricCanvas.renderAll();
-        },
-        {
-          crossOrigin: 'anonymous',
-        }
-      );
+        state.backgroundImage = img;
+        state.imageLoaded = true;
+        state.naturalWidth = intrinsicWidth;
+        state.naturalHeight = intrinsicHeight;
+        clearRectangle();
+        setHidden(preview, false);
+        setHidden(inputsWrapper, false);
+        setHidden(actionsWrapper, false);
+        fabricCanvas.renderAll();
+      });
     }
 
     async function uploadImage(file) {
@@ -447,6 +495,9 @@
       if (!data || !data.id || !data.file_url) {
         throw new Error('Missing image data');
       }
+      if (uploadInput) {
+        uploadInput.value = '';
+      }
       sourceField.value = data.id;
       setImageFromUrl(data.file_url, data.width, data.height);
     }
@@ -491,6 +542,13 @@
     });
 
     saveButton.addEventListener('click', async () => {
+      if (!pageId) {
+        if (window.wagtail && window.wagtail.alert) {
+          window.wagtail.alert('Save the page before creating compositions.', 'warning');
+        }
+        return;
+      }
+
       if (!sourceField.value) {
         if (window.wagtail && window.wagtail.alert) {
           window.wagtail.alert('Upload an image before saving.', 'warning');
