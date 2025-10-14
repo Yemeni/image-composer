@@ -1,5 +1,6 @@
 <div
   class="w-panel asset-composer"
+  data-controller="asset-composer"
   data-asset-composer-root
   data-asset-composer-page-id="{{ instance.id|default_if_none:'' }}"
 >
@@ -508,22 +509,15 @@
           selectable: false,
           evented: false,
           hoverCursor: 'default',
+          scaleX,
+          scaleY,
+          left: 0,
+          top: 0,
         });
 
-        this.fabricCanvas.setBackgroundImage(
-          image,
-          () => {
-            this.fabricCanvas.renderAll();
-          },
-          {
-            originX: 'left',
-            originY: 'top',
-            left: 0,
-            top: 0,
-            scaleX,
-            scaleY,
-          }
-        );
+        this.fabricCanvas.setBackgroundImage(image, () => {
+          this.fabricCanvas.requestRenderAll();
+        });
 
         this.naturalWidth = intrinsicWidth;
         this.naturalHeight = intrinsicHeight;
@@ -805,30 +799,59 @@
       }
     }
 
-    function initAssetComposerPanels() {
-      document.querySelectorAll('[data-asset-composer-root]').forEach((element) => {
-        if (!element.assetComposerInstance) {
-          element.assetComposerInstance = new AssetComposer(element);
-        }
-      });
-    }
+    const StimulusModule = window.StimulusModule;
+    const stimulusRegister =
+      StimulusModule && typeof StimulusModule.register === 'function'
+        ? StimulusModule.register.bind(StimulusModule)
+        : StimulusModule && StimulusModule.application && typeof StimulusModule.application.register === 'function'
+          ? StimulusModule.application.register.bind(StimulusModule.application)
+          : null;
 
-    function destroyAssetComposerPanels() {
-      document.querySelectorAll('[data-asset-composer-root]').forEach((element) => {
-        if (element.assetComposerInstance && typeof element.assetComposerInstance.destroy === 'function') {
-          element.assetComposerInstance.destroy();
-          delete element.assetComposerInstance;
-        }
-      });
-    }
+    if (StimulusModule && StimulusModule.Controller && stimulusRegister) {
+      stimulusRegister(
+        'asset-composer',
+        class extends StimulusModule.Controller {
+          connect() {
+            if (!this.element.assetComposerInstance) {
+              this.element.assetComposerInstance = new AssetComposer(this.element);
+            }
+          }
 
-    if (document.readyState !== 'loading') {
-      initAssetComposerPanels();
+          disconnect() {
+            const instance = this.element.assetComposerInstance;
+            if (instance && typeof instance.destroy === 'function') {
+              instance.destroy();
+            }
+            delete this.element.assetComposerInstance;
+          }
+        }
+      );
     } else {
-      document.addEventListener('DOMContentLoaded', initAssetComposerPanels);
-    }
+      function initAssetComposerPanels() {
+        document.querySelectorAll('[data-asset-composer-root]').forEach((element) => {
+          if (!element.assetComposerInstance) {
+            element.assetComposerInstance = new AssetComposer(element);
+          }
+        });
+      }
 
-    document.addEventListener('wagtail:load', initAssetComposerPanels);
-    window.addEventListener('beforeunload', destroyAssetComposerPanels);
+      function destroyAssetComposerPanels() {
+        document.querySelectorAll('[data-asset-composer-root]').forEach((element) => {
+          if (element.assetComposerInstance && typeof element.assetComposerInstance.destroy === 'function') {
+            element.assetComposerInstance.destroy();
+          }
+          delete element.assetComposerInstance;
+        });
+      }
+
+      if (document.readyState !== 'loading') {
+        initAssetComposerPanels();
+      } else {
+        document.addEventListener('DOMContentLoaded', initAssetComposerPanels);
+      }
+
+      document.addEventListener('wagtail:load', initAssetComposerPanels);
+      window.addEventListener('beforeunload', destroyAssetComposerPanels);
+    }
   })();
 </script>
