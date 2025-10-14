@@ -1,18 +1,59 @@
 {% load static %}
+{% if composition_data %}
+  {{ composition_data|json_script:"asset-composer-initial" }}
+{% endif %}
 
-<div class="w-panel asset-composer" data-controller="asset-composer" data-asset-composer>
+<div
+  class="w-panel asset-composer"
+  data-controller="asset-composer"
+  data-asset-composer
+  data-asset-composer-page-id="{{ instance.pk|default_if_none:'' }}"
+  data-asset-composer-initial-id="{% if composition_data %}asset-composer-initial{% endif %}"
+>
   <div class="asset-composer__header">
-    <label class="w-field__label">Asset composer preview</label>
-    <p class="asset-composer__help">Upload an image to see it rendered behind the Fabric.js canvas.</p>
+    <label class="w-field__label">Asset composer</label>
+    <p class="asset-composer__help">
+      Upload an image, draw a rectangle with your mouse, and save the selection to generate a composed asset.
+    </p>
   </div>
 
   <div class="asset-composer__controls">
-    <input type="file" accept="image/*" class="asset-composer__file" aria-label="Upload image for composer">
+    <label class="w-btn w-btn--secondary asset-composer__upload">
+      <input type="file" accept="image/*" class="asset-composer__file" hidden>
+      Upload image
+    </label>
     <span class="asset-composer__filename" data-asset-composer-target="filename">No file chosen</span>
+    <button type="button" class="button button-small asset-composer__reset" data-asset-composer-action="reset" disabled>Reset rectangle</button>
+    <button type="button" class="button button-small asset-composer__clear" data-asset-composer-action="clear" disabled>Clear image</button>
   </div>
 
   <div class="asset-composer__canvas-wrapper">
     <canvas class="asset-composer__canvas" width="640" height="360" aria-label="Image composer canvas"></canvas>
+  </div>
+
+  <dl class="asset-composer__metrics">
+    <div>
+      <dt>Rect width</dt>
+      <dd><span data-asset-composer-metric="rectWidth">0</span>px</dd>
+    </div>
+    <div>
+      <dt>Rect height</dt>
+      <dd><span data-asset-composer-metric="rectHeight">0</span>px</dd>
+    </div>
+    <div>
+      <dt>Position X</dt>
+      <dd><span data-asset-composer-metric="rectX">0</span>px</dd>
+    </div>
+    <div>
+      <dt>Position Y</dt>
+      <dd><span data-asset-composer-metric="rectY">0</span>px</dd>
+    </div>
+  </dl>
+
+  <div class="asset-composer__actions">
+    <button type="button" class="button w-btn--primary" data-asset-composer-action="save" disabled>Save composition</button>
+    <a href="{% if composition %}{{ composition.generated_image.url }}{% endif %}" class="button button-small asset-composer__download" data-asset-composer-download {% if not composition %}hidden{% endif %} target="_blank" rel="noopener">Download exported image</a>
+    <span class="asset-composer__status" aria-live="polite"></span>
   </div>
 </div>
 
@@ -31,12 +72,22 @@
     }
   }
 
+  function getCookie(name) {
+    const cookies = document.cookie ? document.cookie.split(";") : [];
+    for (let i = 0; i < cookies.length; i++) {
+      const cookie = cookies[i].trim();
+      if (cookie.startsWith(name + "=")) {
+        return decodeURIComponent(cookie.substring(name.length + 1));
+      }
+    }
+    return null;
+  }
+
   function whenFabricAvailable(callback) {
     if (window.fabric && typeof window.fabric.Canvas === "function") {
       callback();
       return;
     }
-
     const observer = setInterval(function() {
       if (window.fabric && typeof window.fabric.Canvas === "function") {
         clearInterval(observer);
@@ -45,36 +96,41 @@
     }, 50);
   }
 
-  function loadImageToCanvas(canvas, dataUrl, element) {
-    const img = new Image();
-    img.onload = function() {
-      const scale = Math.min(1, MAX_WIDTH / img.naturalWidth);
-      const width = Math.max(1, Math.round(img.naturalWidth * scale));
-      const height = Math.max(1, Math.round(img.naturalHeight * scale));
+  function createRectangle(startX, startY) {
+    return new window.fabric.Rect({
+      left: startX,
+      top: startY,
+      width: 1,
+      height: 1,
+      fill: "rgba(59, 130, 246, 0.2)",
+      stroke: "#1d4ed8",
+      strokeWidth: 2,
+      selectable: true,
+      hasBorders: true,
+      hasControls: true,
+      lockRotation: true,
+      objectCaching: false,
+      cornerColor: "#1d4ed8",
+      cornerStyle: "circle",
+      transparentCorners: false,
+    });
+  }
 
-      const background = new window.fabric.Image(img, {
-        selectable: false,
-        evented: false,
-        scaleX: scale,
-        scaleY: scale
-      });
-
-      canvas.clear();
-      canvas.setWidth(width);
-      canvas.setHeight(height);
-      canvas.setBackgroundImage(null, canvas.renderAll.bind(canvas));
-      canvas.setBackgroundImage(background, canvas.renderAll.bind(canvas), {
-        originX: "left",
-        originY: "top"
-      });
-
-      element
-        .querySelector(".asset-composer__canvas-wrapper")
-        .style.setProperty("--asset-composer-width", width + "px");
-
-      canvas.requestRenderAll();
-    };
-    img.src = dataUrl;
+  function decodeInitialData(element) {
+    const scriptId = element.dataset.assetComposerInitialId;
+    if (!scriptId) {
+      return null;
+    }
+    const script = document.getElementById(scriptId);
+    if (!script) {
+      return null;
+    }
+    try {
+      return JSON.parse(script.textContent);
+    } catch (error) {
+      console.warn("Failed to parse initial composer data", error);
+      return null;
+    }
   }
 
   function initialiseComposer(element) {
@@ -89,49 +145,344 @@
         return;
       }
 
+      const fileInput = element.querySelector(".asset-composer__file");
+      const filename = element.querySelector("[data-asset-composer-target='filename']");
+      const resetButton = element.querySelector("[data-asset-composer-action='reset']");
+      const clearButton = element.querySelector("[data-asset-composer-action='clear']");
+      const saveButton = element.querySelector("[data-asset-composer-action='save']");
+      const downloadLink = element.querySelector("[data-asset-composer-download]");
+      const statusEl = element.querySelector(".asset-composer__status");
+      const metricNodes = {
+        rectWidth: element.querySelector("[data-asset-composer-metric='rectWidth']"),
+        rectHeight: element.querySelector("[data-asset-composer-metric='rectHeight']"),
+        rectX: element.querySelector("[data-asset-composer-metric='rectX']"),
+        rectY: element.querySelector("[data-asset-composer-metric='rectY']"),
+      };
+
+      let backgroundDataUrl = null;
+      let backgroundImage = null;
+      let drawing = false;
+      let startPoint = { x: 0, y: 0 };
+      let rectangle = null;
+
       const fabricCanvas = new window.fabric.Canvas(canvasEl, {
         selection: false,
-        preserveObjectStacking: true
+        preserveObjectStacking: true,
       });
       element._assetComposerCanvas = fabricCanvas;
 
-      const wrapper = element.querySelector(".asset-composer__canvas-wrapper");
-      wrapper.style.setProperty("--asset-composer-width", INITIAL_WIDTH + "px");
+      function setStatus(message, type) {
+        if (!statusEl) {
+          return;
+        }
+        statusEl.textContent = message || "";
+        statusEl.dataset.statusType = type || "";
+      }
 
-      const fileInput = element.querySelector(".asset-composer__file");
-      const filename = element.querySelector(".asset-composer__filename");
+      function enableControls(hasImage) {
+        resetButton.disabled = !hasImage;
+        clearButton.disabled = !hasImage;
+        saveButton.disabled = !hasImage || !rectangle;
+      }
 
-      function resetCanvas() {
-        fabricCanvas.setWidth(INITIAL_WIDTH);
-        fabricCanvas.setHeight(INITIAL_HEIGHT);
-        fabricCanvas.setBackgroundImage(null, fabricCanvas.renderAll.bind(fabricCanvas));
-        wrapper.style.setProperty("--asset-composer-width", INITIAL_WIDTH + "px");
+      function updateMetrics() {
+        const rect = rectangle;
+        const width = rect ? Math.round(rect.getScaledWidth()) : 0;
+        const height = rect ? Math.round(rect.getScaledHeight()) : 0;
+        const left = rect ? Math.round(rect.left) : 0;
+        const top = rect ? Math.round(rect.top) : 0;
+        if (metricNodes.rectWidth) metricNodes.rectWidth.textContent = width;
+        if (metricNodes.rectHeight) metricNodes.rectHeight.textContent = height;
+        if (metricNodes.rectX) metricNodes.rectX.textContent = left;
+        if (metricNodes.rectY) metricNodes.rectY.textContent = top;
+        saveButton.disabled = !backgroundImage || !rectangle || width <= 0 || height <= 0;
+      }
+
+      function resetCanvasSize(width, height) {
+        fabricCanvas.setWidth(width);
+        fabricCanvas.setHeight(height);
+        canvasEl.style.width = "100%";
+        canvasEl.style.height = "auto";
+      }
+
+      function clearRectangle() {
+        if (rectangle) {
+          fabricCanvas.remove(rectangle);
+          rectangle = null;
+        }
+        updateMetrics();
         fabricCanvas.requestRenderAll();
       }
 
-      resetCanvas();
+      function clearCanvas() {
+        backgroundDataUrl = null;
+        backgroundImage = null;
+        filename.textContent = "No file chosen";
+        clearRectangle();
+        fabricCanvas.clear();
+        resetCanvasSize(INITIAL_WIDTH, INITIAL_HEIGHT);
+        enableControls(false);
+        if (fileInput) {
+          fileInput.value = "";
+        }
+        if (downloadLink) {
+          downloadLink.hidden = true;
+          downloadLink.removeAttribute("href");
+        }
+      }
+
+      function applyBackground(img) {
+        const scale = Math.min(1, MAX_WIDTH / img.naturalWidth);
+        const width = Math.max(1, Math.round(img.naturalWidth * scale));
+        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+        backgroundImage = new window.fabric.Image(img, {
+          selectable: false,
+          evented: false,
+          scaleX: scale,
+          scaleY: scale,
+        });
+
+        fabricCanvas.clear();
+        resetCanvasSize(width, height);
+        fabricCanvas.setBackgroundImage(null, fabricCanvas.renderAll.bind(fabricCanvas));
+        fabricCanvas.setBackgroundImage(backgroundImage, fabricCanvas.renderAll.bind(fabricCanvas), {
+          originX: "left",
+          originY: "top",
+        });
+        fabricCanvas.requestRenderAll();
+        enableControls(true);
+        clearRectangle();
+        setStatus("", "");
+      }
+
+      function handleFile(file) {
+        if (!file) {
+          clearCanvas();
+          return;
+        }
+        filename.textContent = file.name;
+        const reader = new FileReader();
+        reader.addEventListener("load", function(event) {
+          const result = event.target && event.target.result;
+          if (!result) {
+            clearCanvas();
+            setStatus("Failed to load image", "error");
+            return;
+          }
+          backgroundDataUrl = result;
+          const img = new Image();
+          img.onload = function() {
+            applyBackground(img);
+          };
+          img.onerror = function() {
+            clearCanvas();
+            setStatus("Unable to render image", "error");
+          };
+          img.src = result;
+        });
+        reader.readAsDataURL(file);
+      }
+
+      clearCanvas();
 
       fileInput.addEventListener("change", function(event) {
         const file = event.target.files && event.target.files[0];
-        if (!file) {
-          filename.textContent = "No file chosen";
-          resetCanvas();
+        handleFile(file);
+      });
+
+      resetButton.addEventListener("click", function() {
+        clearRectangle();
+        setStatus("Rectangle cleared. Draw again on the canvas.", "info");
+      });
+
+      clearButton.addEventListener("click", function() {
+        if (fileInput) {
+          fileInput.value = "";
+        }
+        clearCanvas();
+      });
+
+      fabricCanvas.on("mouse:down", function(event) {
+        if (!backgroundImage) {
+          return;
+        }
+        if (event.target && event.target === rectangle) {
+          return;
+        }
+        const pointer = fabricCanvas.getPointer(event.e);
+        drawing = true;
+        startPoint = { x: pointer.x, y: pointer.y };
+        if (rectangle) {
+          fabricCanvas.remove(rectangle);
+        }
+        rectangle = createRectangle(startPoint.x, startPoint.y);
+        fabricCanvas.add(rectangle);
+        fabricCanvas.setActiveObject(rectangle);
+      });
+
+      fabricCanvas.on("mouse:move", function(event) {
+        if (!drawing || !rectangle) {
+          return;
+        }
+        const pointer = fabricCanvas.getPointer(event.e);
+        const width = pointer.x - startPoint.x;
+        const height = pointer.y - startPoint.y;
+        rectangle.set({
+          width: Math.abs(width),
+          height: Math.abs(height),
+          left: width < 0 ? pointer.x : startPoint.x,
+          top: height < 0 ? pointer.y : startPoint.y,
+        });
+        rectangle.setCoords();
+        fabricCanvas.requestRenderAll();
+        updateMetrics();
+      });
+
+      fabricCanvas.on("mouse:up", function() {
+        if (!rectangle) {
+          return;
+        }
+        drawing = false;
+        rectangle.set({ selectable: true });
+        fabricCanvas.setActiveObject(rectangle);
+        updateMetrics();
+      });
+
+      fabricCanvas.on("object:modified", function(event) {
+        if (event.target) {
+          rectangle = event.target;
+        }
+        updateMetrics();
+      });
+      fabricCanvas.on("object:scaling", function(event) {
+        if (event.target) {
+          rectangle = event.target;
+        }
+        updateMetrics();
+      });
+      fabricCanvas.on("object:moving", function(event) {
+        if (event.target) {
+          rectangle = event.target;
+        }
+        updateMetrics();
+      });
+      fabricCanvas.on("selection:created", function(event) {
+        if (event.selected && event.selected[0]) {
+          rectangle = event.selected[0];
+        }
+        updateMetrics();
+      });
+      fabricCanvas.on("selection:updated", function(event) {
+        if (event.selected && event.selected[0]) {
+          rectangle = event.selected[0];
+        }
+        updateMetrics();
+      });
+      fabricCanvas.on("selection:cleared", updateMetrics);
+
+      saveButton.addEventListener("click", function() {
+        if (!backgroundImage || !rectangle) {
+          return;
+        }
+        setStatus("Saving…", "info");
+        saveButton.disabled = true;
+
+        const rectWidth = Math.round(rectangle.getScaledWidth());
+        const rectHeight = Math.round(rectangle.getScaledHeight());
+        const rectLeft = Math.round(rectangle.left);
+        const rectTop = Math.round(rectangle.top);
+
+        const payload = {
+          rect_width: rectWidth,
+          rect_height: rectHeight,
+          rect_x: rectLeft,
+          rect_y: rectTop,
+          canvas_width: Math.round(fabricCanvas.getWidth()),
+          canvas_height: Math.round(fabricCanvas.getHeight()),
+          source_image: backgroundDataUrl,
+          generated_image: fabricCanvas.toDataURL({ format: "png", enableRetinaScaling: false }),
+          filename: filename.textContent,
+        };
+
+        const pageId = element.dataset.assetComposerPageId;
+        if (!pageId) {
+          setStatus("Save is only available after the page has been created.", "error");
+          saveButton.disabled = false;
           return;
         }
 
-        filename.textContent = file.name;
-        const reader = new FileReader();
-        reader.addEventListener("load", function(loadEvent) {
-          const result = loadEvent.target && loadEvent.target.result;
-          if (!result) {
-            resetCanvas();
-            return;
-          }
-
-          loadImageToCanvas(fabricCanvas, result, element);
-        });
-        reader.readAsDataURL(file);
+        fetch(`/admin/asset-composer/${pageId}/save/`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": getCookie("csrftoken") || "",
+          },
+          body: JSON.stringify(payload),
+        })
+          .then(function(response) {
+            if (!response.ok) {
+              throw new Error(`Save failed with status ${response.status}`);
+            }
+            return response.json();
+          })
+          .then(function(data) {
+            setStatus("Composition saved.", "success");
+            if (downloadLink && data.generated_url) {
+              downloadLink.href = data.generated_url;
+              downloadLink.hidden = false;
+            }
+          })
+          .catch(function(error) {
+            console.error(error);
+            setStatus("Unable to save composition.", "error");
+          })
+          .finally(function() {
+            saveButton.disabled = false;
+          });
       });
+
+      const initialData = decodeInitialData(element);
+      if (initialData && initialData.source_url) {
+        fetch(initialData.source_url, { cache: "reload" })
+          .then(function(response) {
+            if (!response.ok) {
+              throw new Error("Unable to fetch stored image");
+            }
+            return response.blob();
+          })
+          .then(function(blob) {
+            const reader = new FileReader();
+            reader.onload = function(event) {
+              backgroundDataUrl = event.target.result;
+              const img = new Image();
+              img.onload = function() {
+                filename.textContent = initialData.filename || "Stored image";
+                applyBackground(img);
+                rectangle = createRectangle(initialData.rect_x || 0, initialData.rect_y || 0);
+                rectangle.set({
+                  width: initialData.rect_width || 1,
+                  height: initialData.rect_height || 1,
+                });
+                rectangle.setCoords();
+                fabricCanvas.add(rectangle);
+                fabricCanvas.setActiveObject(rectangle);
+                fabricCanvas.requestRenderAll();
+                updateMetrics();
+                enableControls(true);
+                if (downloadLink && initialData.generated_url) {
+                  downloadLink.href = initialData.generated_url;
+                  downloadLink.hidden = false;
+                }
+              };
+              img.src = backgroundDataUrl;
+            };
+            reader.readAsDataURL(blob);
+          })
+          .catch(function(error) {
+            console.warn("Failed to load stored composition", error);
+          });
+      }
     });
   }
 
@@ -144,7 +495,6 @@
       connect() {
         initialiseComposer(this.element);
       }
-
       disconnect() {
         if (this.element && this.element._assetComposerCanvas) {
           this.element._assetComposerCanvas.dispose();
@@ -182,6 +532,7 @@
 
   .asset-composer__controls {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem;
   }
@@ -192,13 +543,11 @@
   }
 
   .asset-composer__canvas-wrapper {
-    --asset-composer-width: 640px;
-    max-width: 100%;
-    width: min(var(--asset-composer-width), 100%);
     border: 1px solid var(--w-color-border, #d9d9d9);
     border-radius: 0.5rem;
     padding: 0.5rem;
     background: var(--w-color-surface-menus, #fafafa);
+    position: relative;
   }
 
   .asset-composer__canvas {
@@ -210,5 +559,53 @@
   .asset-composer__canvas.lower-canvas,
   .asset-composer__canvas.upper-canvas {
     background-color: transparent;
+  }
+
+  .asset-composer__metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+  }
+
+  .asset-composer__metrics div {
+    background: var(--w-color-surface-field, #fff);
+    border: 1px solid var(--w-color-border, #d9d9d9);
+    border-radius: 0.5rem;
+    padding: 0.75rem;
+  }
+
+  .asset-composer__metrics dt {
+    margin: 0;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    color: var(--w-color-text-subtle, #666);
+    letter-spacing: 0.04em;
+  }
+
+  .asset-composer__metrics dd {
+    margin: 0.35rem 0 0;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .asset-composer__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .asset-composer__status[data-status-type="success"] {
+    color: #15803d;
+  }
+
+  .asset-composer__status[data-status-type="error"] {
+    color: #b91c1c;
+  }
+
+  .asset-composer__status[data-status-type="info"] {
+    color: #1d4ed8;
   }
 </style>
