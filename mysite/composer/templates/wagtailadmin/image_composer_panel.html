@@ -46,33 +46,35 @@
   }
 
   function loadImageToCanvas(canvas, dataUrl, element) {
-    window.fabric.Image.fromURL(
-      dataUrl,
-      function(image) {
-        const scale = Math.min(1, MAX_WIDTH / image.width);
-        const width = Math.max(1, Math.round(image.width * scale));
-        const height = Math.max(1, Math.round(image.height * scale));
+    const img = new Image();
+    img.onload = function() {
+      const scale = Math.min(1, MAX_WIDTH / img.naturalWidth);
+      const width = Math.max(1, Math.round(img.naturalWidth * scale));
+      const height = Math.max(1, Math.round(img.naturalHeight * scale));
 
-        image.set({ selectable: false, evented: false });
-        if (scale !== 1) {
-          image.scale(scale);
-        }
+      const background = new window.fabric.Image(img, {
+        selectable: false,
+        evented: false,
+        scaleX: scale,
+        scaleY: scale
+      });
 
-        canvas.setWidth(width);
-        canvas.setHeight(height);
-        canvas.setBackgroundImage(null, canvas.renderAll.bind(canvas));
-        canvas.setBackgroundImage(image, canvas.renderAll.bind(canvas), {
-          originX: "left",
-          originY: "top"
-        });
+      canvas.clear();
+      canvas.setWidth(width);
+      canvas.setHeight(height);
+      canvas.setBackgroundImage(null, canvas.renderAll.bind(canvas));
+      canvas.setBackgroundImage(background, canvas.renderAll.bind(canvas), {
+        originX: "left",
+        originY: "top"
+      });
 
-        element
-          .querySelector(".asset-composer__canvas-wrapper")
-          .style.setProperty("--asset-composer-width", width + "px");
-        canvas.requestRenderAll();
-      },
-      { crossOrigin: "anonymous" }
-    );
+      element
+        .querySelector(".asset-composer__canvas-wrapper")
+        .style.setProperty("--asset-composer-width", width + "px");
+
+      canvas.requestRenderAll();
+    };
+    img.src = dataUrl;
   }
 
   function initialiseComposer(element) {
