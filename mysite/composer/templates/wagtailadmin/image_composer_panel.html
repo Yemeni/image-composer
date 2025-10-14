@@ -45,9 +45,9 @@
     }, 50);
   }
 
-  function loadImageToCanvas(canvas, sourceUrl, element, cleanup) {
+  function loadImageToCanvas(canvas, dataUrl, element) {
     window.fabric.Image.fromURL(
-      sourceUrl,
+      dataUrl,
       function(image) {
         const scale = Math.min(1, MAX_WIDTH / image.width);
         const width = Math.max(1, Math.round(image.width * scale));
@@ -66,14 +66,12 @@
           originY: "top"
         });
 
-        element.querySelector(".asset-composer__canvas-wrapper").style.setProperty("--asset-composer-width", width + "px");
+        element
+          .querySelector(".asset-composer__canvas-wrapper")
+          .style.setProperty("--asset-composer-width", width + "px");
         canvas.requestRenderAll();
-
-        if (cleanup) {
-          cleanup();
-        }
       },
-      {}
+      { crossOrigin: "anonymous" }
     );
   }
 
@@ -120,15 +118,17 @@
         }
 
         filename.textContent = file.name;
-        const objectUrl = URL.createObjectURL(file);
-        loadImageToCanvas(
-          fabricCanvas,
-          objectUrl,
-          element,
-          function() {
-            URL.revokeObjectURL(objectUrl);
+        const reader = new FileReader();
+        reader.addEventListener("load", function(loadEvent) {
+          const result = loadEvent.target && loadEvent.target.result;
+          if (!result) {
+            resetCanvas();
+            return;
           }
-        );
+
+          loadImageToCanvas(fabricCanvas, result, element);
+        });
+        reader.readAsDataURL(file);
       });
     });
   }
