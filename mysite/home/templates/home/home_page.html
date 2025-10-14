@@ -1,21 +1,138 @@
 {% extends "base.html" %}
-{% load static %}
+{% load wagtailimages_tags %}
 
 {% block body_class %}template-homepage{% endblock %}
 
-{% block extra_css %}
-
-{% comment %}
-Delete the line below if you're just getting started and want to remove the welcome screen!
-{% endcomment %}
-<link rel="stylesheet" href="{% static 'css/welcome_page.css' %}">
-{% endblock extra_css %}
-
 {% block content %}
+<main class="home">
+  <section class="home__intro">
+    <h1 class="home__title">{{ page.title }}</h1>
+    {% if page.search_description %}
+      <p class="home__summary">{{ page.search_description }}</p>
+    {% endif %}
+  </section>
 
-{% comment %}
-Delete the line below if you're just getting started and want to remove the welcome screen!
-{% endcomment %}
-{% include 'home/welcome_page.html' %}
+  <section class="home__composer">
+    <h2 class="home__section-title">Saved image compositions</h2>
 
+    {% with compositions=page.image_compositions.all %}
+      {% if compositions %}
+        <ul class="home__composition-list">
+          {% for composition in compositions %}
+            {% with rect=composition.rect_percentages %}
+              <li class="home__composition-item">
+                <figure class="home__composition-figure">
+                  {% image composition.source_image original as source_img %}
+                  <div class="home__composition-image">
+                    <img src="{{ source_img.url }}" width="{{ source_img.width }}" height="{{ source_img.height }}" alt="{{ source_img.alt|default:composition.source_image.title }}" loading="lazy">
+                    <span
+                      class="home__composition-rect"
+                      style="left: {{ rect.left|floatformat:2 }}%; top: {{ rect.top|floatformat:2 }}%; width: {{ rect.width|floatformat:2 }}%; height: {{ rect.height|floatformat:2 }}%;"
+                    ></span>
+                  </div>
+                  <figcaption class="home__composition-caption">
+                    <strong>{{ composition.source_image.title }}</strong>
+                    <small>{{ composition.width }} × {{ composition.height }} @ {{ composition.position_x }}, {{ composition.position_y }}</small>
+                  </figcaption>
+                </figure>
+              </li>
+            {% endwith %}
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="home__composition-empty">No compositions have been saved yet.</p>
+      {% endif %}
+    {% endwith %}
+  </section>
+</main>
+
+<style>
+  .home {
+    padding: 3rem 0;
+  }
+
+  .home__intro {
+    max-width: 720px;
+    margin: 0 auto 2rem;
+    text-align: center;
+  }
+
+  .home__title {
+    margin-bottom: 0.5rem;
+    font-size: 2.5rem;
+  }
+
+  .home__summary {
+    color: #555;
+    font-size: 1.125rem;
+  }
+
+  .home__section-title {
+    font-size: 1.75rem;
+    margin-bottom: 1rem;
+  }
+
+  .home__composer {
+    max-width: 960px;
+    margin: 0 auto;
+  }
+
+  .home__composition-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1.5rem;
+  }
+
+  .home__composition-item {
+    background: #fff;
+    border-radius: 0.75rem;
+    box-shadow: 0 10px 25px -18px rgba(0, 0, 0, 0.4);
+    padding: 1rem;
+  }
+
+  .home__composition-figure {
+    margin: 0;
+  }
+
+  .home__composition-image {
+    position: relative;
+    overflow: hidden;
+    border-radius: 0.5rem;
+  }
+
+  .home__composition-image img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .home__composition-rect {
+    position: absolute;
+    border: 2px solid #ff4d4f;
+    background: rgba(255, 77, 79, 0.25);
+    box-shadow: 0 0 0 2px rgba(255, 77, 79, 0.2);
+    border-radius: 0.25rem;
+    pointer-events: none;
+  }
+
+  .home__composition-caption {
+    margin-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    color: #444;
+  }
+
+  .home__composition-caption small {
+    color: #777;
+  }
+
+  .home__composition-empty {
+    text-align: center;
+    color: #666;
+  }
+</style>
 {% endblock content %}
