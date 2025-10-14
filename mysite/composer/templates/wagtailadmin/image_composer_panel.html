@@ -264,6 +264,10 @@
           this.fabricCanvas.off('mouse:move', this.continueDrawingHandler);
           this.fabricCanvas.off('mouse:up', this.finishDrawingHandler);
           this.fabricCanvas.off('object:modified', this.objectModifiedHandler);
+          if (this.backgroundImage) {
+            this.fabricCanvas.remove(this.backgroundImage);
+            this.backgroundImage = null;
+          }
           this.fabricCanvas.dispose();
           this.fabricCanvas = null;
         }
@@ -277,6 +281,7 @@
         this.startPoint = null;
         this.rect = null;
         this.pendingTitle = null;
+        this.backgroundImage = null;
       }
 
       setupCanvas() {
@@ -503,21 +508,8 @@
 
         const scaleX = displayWidth / intrinsicWidth;
         const scaleY = displayHeight / intrinsicHeight;
-        image.set({
-          originX: 'left',
-          originY: 'top',
-          selectable: false,
-          evented: false,
-          hoverCursor: 'default',
-          scaleX,
-          scaleY,
-          left: 0,
-          top: 0,
-        });
 
-        this.fabricCanvas.setBackgroundImage(image, () => {
-          this.fabricCanvas.requestRenderAll();
-        });
+        this.attachBackgroundImage(image, { scaleX, scaleY });
 
         this.naturalWidth = intrinsicWidth;
         this.naturalHeight = intrinsicHeight;
@@ -527,6 +519,37 @@
         this.toggleSection(this.inputsTarget, true);
         this.toggleSection(this.actionsTarget, true);
         this.fabricCanvas.renderAll();
+      }
+
+      attachBackgroundImage(image, { scaleX, scaleY }) {
+        if (!this.fabricCanvas || !image) {
+          return;
+        }
+
+        if (this.backgroundImage) {
+          this.fabricCanvas.remove(this.backgroundImage);
+          this.backgroundImage = null;
+        }
+
+        image.set({
+          selectable: false,
+          evented: false,
+          hoverCursor: 'default',
+          originX: 'left',
+          originY: 'top',
+          left: 0,
+          top: 0,
+          scaleX,
+          scaleY,
+          excludeFromExport: false,
+        });
+
+        this.fabricCanvas.setBackgroundImage(null);
+        this.fabricCanvas.add(image);
+        this.fabricCanvas.sendToBack(image);
+        image.setCoords();
+        this.backgroundImage = image;
+        this.fabricCanvas.requestRenderAll();
       }
 
       loadFabricImage(url, options) {
