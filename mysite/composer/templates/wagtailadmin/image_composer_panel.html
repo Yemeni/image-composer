@@ -1,7 +1,7 @@
 <div
   class="w-panel asset-composer"
-  data-controller="asset-composer"
-  data-asset-composer-page-id-value="{{ instance.id|default_if_none:'' }}"
+  data-asset-composer-root
+  data-asset-composer-page-id="{{ instance.id|default_if_none:'' }}"
 >
   <label class="w-field__label">Exception Image Composer</label>
   <p class="asset-composer__description">
@@ -18,7 +18,6 @@
         id="asset-composer-upload-{{ instance.id }}"
         accept="image/*"
         data-asset-composer-target="upload"
-        data-action="change->asset-composer#handleUpload"
       />
       <small class="help">New files are added to the media library automatically.</small>
     </div>
@@ -28,7 +27,6 @@
         type="button"
         class="button button-small"
         data-asset-composer-target="choose"
-        data-action="click->asset-composer#openChooser"
       >
         Choose existing image
       </button>
@@ -96,7 +94,6 @@
       type="button"
       class="button button-secondary"
       data-asset-composer-target="reset"
-      data-action="click->asset-composer#reset"
     >
       Reset
     </button>
@@ -104,7 +101,6 @@
       type="button"
       class="button"
       data-asset-composer-target="save"
-      data-action="click->asset-composer#save"
     >
       Save composition
     </button>
@@ -160,596 +156,679 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.0/fabric.min.js"></script>
 <script>
   (function () {
-    function registerController(app) {
-      const StimulusController = (window.Stimulus && window.Stimulus.Controller) || app.Controller;
-      if (!StimulusController) {
-        console.error('Stimulus was not found – the asset composer cannot initialise.');
-        return;
+    class AssetComposer {
+      constructor(element) {
+        this.element = element;
+        this.pageId = this.parsePageId(element.getAttribute('data-asset-composer-page-id'));
+
+        this.targets = {};
+        this.registerTargets([
+          'upload',
+          'choose',
+          'canvas',
+          'preview',
+          'inputs',
+          'actions',
+          'source',
+          'reset',
+          'save',
+          'status',
+        ]);
+        this.fieldTargets = Array.from(element.querySelectorAll('[data-asset-composer-target="field"]'));
+
+        this.boundHandleUpload = this.handleUpload.bind(this);
+        this.boundOpenChooser = this.openChooser.bind(this);
+        this.boundReset = this.reset.bind(this);
+        this.boundSave = this.save.bind(this);
+
+        this.connect();
       }
 
-      app.register(
-        'asset-composer',
-        class extends StimulusController {
-          static targets = [
-            'upload',
-            'choose',
-            'canvas',
-            'preview',
-            'inputs',
-            'actions',
-            'field',
-            'source',
-            'reset',
-            'save',
-            'status',
-          ];
-
-          static values = {
-            pageId: Number,
-          };
-
-          connect() {
-            if (typeof fabric === 'undefined') {
-              console.error('Fabric.js failed to load for the asset composer panel.');
-              this.report('Fabric.js could not be loaded. Please check your network connection.', 'error');
-              return;
-            }
-
-            this.csrfToken = (window.wagtailConfig && window.wagtailConfig.CSRF_TOKEN) || this.getCookie('csrftoken');
-            this.maxDimension = 1600;
-            this.resetState();
-            this.setupCanvas();
-
-            if (!this.pageIdValue && this.hasSaveTarget) {
-              this.saveTarget.disabled = true;
-              this.saveTarget.title = 'Save the page before creating compositions.';
-            }
-          }
-
-          disconnect() {
-            if (this.fabricCanvas) {
-              this.fabricCanvas.dispose();
-              this.fabricCanvas = null;
-            }
-          }
-
-          resetState() {
-            this.imageLoaded = false;
-            this.naturalWidth = 0;
-            this.naturalHeight = 0;
-            this.drawing = false;
-            this.startPoint = null;
-            this.rect = null;
-            this.pendingTitle = null;
-          }
-
-          setupCanvas() {
-            this.fabricCanvas = new fabric.Canvas(this.canvasTarget, {
-              selection: false,
-              preserveObjectStacking: true,
-              backgroundColor: '#f8f8f8',
-            });
-
-            this.startDrawingHandler = this.startDrawing.bind(this);
-            this.continueDrawingHandler = this.continueDrawing.bind(this);
-            this.finishDrawingHandler = this.finishDrawing.bind(this);
-            this.objectModifiedHandler = this.objectModified.bind(this);
-
-            this.fabricCanvas.on('mouse:down', this.startDrawingHandler);
-            this.fabricCanvas.on('mouse:move', this.continueDrawingHandler);
-            this.fabricCanvas.on('mouse:up', this.finishDrawingHandler);
-            this.fabricCanvas.on('object:modified', this.objectModifiedHandler);
-          }
-
-          handleUpload(event) {
-            const [file] = event.target.files || [];
-            if (!file) {
-              return;
-            }
-
-            this.pendingTitle = file.name;
-            const objectUrl = URL.createObjectURL(file);
-            this.setImageFromUrl(objectUrl)
-              .catch((error) => {
-                console.error(error);
-              })
-              .finally(() => {
-                URL.revokeObjectURL(objectUrl);
-              });
-
-            this.uploadImage(file)
-              .then((data) => this.applySourceImage(data, { notify: true }))
-              .catch((error) => {
-                console.error(error);
-                this.report('Failed to upload image.', 'error');
-              })
-              .finally(() => {
-                event.target.value = '';
-              });
-          }
-
-          openChooser() {
-            const chooserUrl = (window.chooserUrls && window.chooserUrls.imageChooser) || '/admin/images/chooser/';
-            if (!window.ModalWorkflow) {
-              this.report('Image chooser is not available.', 'warning');
-              return;
-            }
-
-            window.ModalWorkflow({
-              url: chooserUrl,
-              responses: {
-                imageChosen: (result) => {
-                  this.fetchImageDetails(result.id)
-                    .then((data) => this.applySourceImage(data, { notify: true }))
-                    .catch((error) => {
-                      console.error(error);
-                      this.report(error.message || 'Unable to load the selected image.', 'error');
-                    });
-                },
-              },
-            });
-          }
-
-          reset() {
-            this.clearRectangle();
-            this.report('Rectangle cleared.', 'info');
-          }
-
-          save() {
-            if (!this.pageIdValue) {
-              this.report('Save the page before creating compositions.', 'warning');
-              return;
-            }
-
-            if (!this.sourceTarget.value) {
-              this.report('Upload or choose an image before saving.', 'warning');
-              return;
-            }
-
-            const displayMetrics = this.normaliseRect(this.rect);
-            const naturalMetrics = this.convertToNatural(displayMetrics);
-            if (!naturalMetrics || naturalMetrics.width <= 0 || naturalMetrics.height <= 0) {
-              this.report('Draw a rectangle on the canvas before saving.', 'warning');
-              return;
-            }
-
-            const payload = {
-              source_image: parseInt(this.sourceTarget.value, 10),
-              generated_image: this.fabricCanvas.toDataURL({ format: 'png' }),
-              width: naturalMetrics.width,
-              height: naturalMetrics.height,
-              pos_x: naturalMetrics.left,
-              pos_y: naturalMetrics.top,
-              canvas_width: Math.round(this.naturalWidth || this.fabricCanvas.width || 0),
-              canvas_height: Math.round(this.naturalHeight || this.fabricCanvas.height || 0),
-              title: this.pendingTitle || undefined,
-            };
-
-            this.toggleButton(this.saveTarget, true);
-            fetch(`/admin/asset-composer/${this.pageIdValue}/save/`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': this.csrfToken,
-              },
-              body: JSON.stringify(payload),
-            })
-              .then(async (response) => {
-                if (!response.ok) {
-                  let errorMessage = 'Unable to save composition';
-                  try {
-                    const data = await response.json();
-                    errorMessage = data.error || errorMessage;
-                  } catch (error) {
-                    // Ignore JSON parse failure
-                  }
-                  throw new Error(errorMessage);
-                }
-                return response.json();
-              })
-              .then((data) => {
-                this.report('Composition saved to the page.', 'success');
-                this.element.dispatchEvent(new CustomEvent('asset-composer:saved', { detail: data }));
-              })
-              .catch((error) => {
-                console.error(error);
-                this.report(error.message || 'Failed to save composition.', 'error');
-              })
-              .finally(() => {
-                this.toggleButton(this.saveTarget, false);
-              });
-          }
-
-          toggleButton(button, loading) {
-            if (!button) {
-              return;
-            }
-            button.disabled = loading;
-            if (loading) {
-              button.dataset.originalText = button.textContent;
-              button.textContent = 'Saving…';
-            } else if (button.dataset.originalText) {
-              button.textContent = button.dataset.originalText;
-              delete button.dataset.originalText;
-            }
-          }
-
-          report(message, level) {
-            if (this.hasStatusTarget) {
-              this.statusTarget.textContent = message;
-              this.statusTarget.hidden = false;
-            }
-            if (window.wagtail && window.wagtail.alert) {
-              window.wagtail.alert(message, level || 'info');
-            }
-          }
-
-          async applySourceImage(data, { notify } = {}) {
-            if (!data || !data.id || !data.file_url) {
-              throw new Error('Missing image data');
-            }
-
-            this.pendingTitle = data.title || this.pendingTitle;
-            this.sourceTarget.value = data.id;
-            if (this.hasStatusTarget) {
-              this.statusTarget.textContent = `Selected image: ${data.title || 'Untitled'} (${data.width}×${data.height})`;
-              this.statusTarget.hidden = false;
-            }
-
-            await this.setImageFromUrl(data.file_url, data.width, data.height);
-            if (notify) {
-              this.report('Image loaded.', 'success');
-            }
-          }
-
-          async setImageFromUrl(url, naturalWidth, naturalHeight) {
-            if (!url) {
-              throw new Error('No image URL provided');
-            }
-
-            const options = {};
-            if (this.shouldUseCrossOrigin(url)) {
-              options.crossOrigin = 'anonymous';
-            }
-
-            const image = await this.loadFabricImage(url, options);
-            const intrinsicWidth = naturalWidth || image.width || (image._originalElement && image._originalElement.naturalWidth) || 0;
-            const intrinsicHeight = naturalHeight || image.height || (image._originalElement && image._originalElement.naturalHeight) || 0;
-            if (!intrinsicWidth || !intrinsicHeight) {
-              throw new Error('Unable to determine image dimensions');
-            }
-
-            const largestSide = Math.max(intrinsicWidth, intrinsicHeight);
-            const scale = largestSide > this.maxDimension ? this.maxDimension / largestSide : 1;
-            const displayWidth = Math.max(1, Math.round(intrinsicWidth * scale));
-            const displayHeight = Math.max(1, Math.round(intrinsicHeight * scale));
-
-            this.fabricCanvas.setDimensions({ width: displayWidth, height: displayHeight });
-            this.canvasTarget.width = displayWidth;
-            this.canvasTarget.height = displayHeight;
-            this.canvasTarget.style.width = `${displayWidth}px`;
-            this.canvasTarget.style.height = `${displayHeight}px`;
-            this.fabricCanvas.calcOffset();
-
-            const scaleX = displayWidth / intrinsicWidth;
-            const scaleY = displayHeight / intrinsicHeight;
-            image.set({
-              originX: 'left',
-              originY: 'top',
-              selectable: false,
-              evented: false,
-              hoverCursor: 'default',
-            });
-
-            this.fabricCanvas.setBackgroundImage(
-              image,
-              () => {
-                this.fabricCanvas.renderAll();
-              },
-              {
-                originX: 'left',
-                originY: 'top',
-                left: 0,
-                top: 0,
-                scaleX,
-                scaleY,
-              }
-            );
-
-            this.naturalWidth = intrinsicWidth;
-            this.naturalHeight = intrinsicHeight;
-            this.imageLoaded = true;
-            this.clearRectangle();
-            this.toggleSection(this.previewTarget, true);
-            this.toggleSection(this.inputsTarget, true);
-            this.toggleSection(this.actionsTarget, true);
-            this.fabricCanvas.renderAll();
-          }
-
-          loadFabricImage(url, options) {
-            return new Promise((resolve, reject) => {
-              fabric.Image.fromURL(
-                url,
-                (img, isError) => {
-                  if (!img || isError) {
-                    reject(new Error('Unable to load the selected image.'));
-                  } else {
-                    resolve(img);
-                  }
-                },
-                options
-              );
-            });
-          }
-
-          shouldUseCrossOrigin(url) {
-            try {
-              const parsed = new URL(url, window.location.origin);
-              return parsed.origin !== window.location.origin;
-            } catch (error) {
-              return false;
-            }
-          }
-
-          clearRectangle() {
-            if (this.rect && this.fabricCanvas) {
-              this.fabricCanvas.remove(this.rect);
-            }
-            this.rect = null;
-            this.updateInputsFromRect();
-            if (this.fabricCanvas) {
-              this.fabricCanvas.discardActiveObject();
-              this.fabricCanvas.requestRenderAll();
-            }
-          }
-
-          startDrawing(opt) {
-            if (!this.imageLoaded || !this.fabricCanvas) {
-              return;
-            }
-            if (opt.target) {
-              return;
-            }
-
-            this.drawing = true;
-            this.startPoint = this.fabricCanvas.getPointer(opt.e);
-            this.clearRectangle();
-
-            this.rect = new fabric.Rect({
-              left: this.startPoint.x,
-              top: this.startPoint.y,
-              width: 1,
-              height: 1,
-              fill: 'rgba(15, 111, 255, 0.35)',
-              stroke: '#0f6fff',
-              strokeWidth: 3,
-              selectable: false,
-              evented: false,
-              objectCaching: false,
-              originX: 'left',
-              originY: 'top',
-              lockRotation: true,
-              transparentCorners: false,
-              cornerColor: '#ffffff',
-              cornerStrokeColor: '#0f6fff',
-              borderColor: '#0f6fff',
-            });
-
-            this.fabricCanvas.add(this.rect);
-            this.fabricCanvas.bringToFront(this.rect);
-            this.fabricCanvas.requestRenderAll();
-          }
-
-          continueDrawing(opt) {
-            if (!this.drawing || !this.rect || !this.fabricCanvas) {
-              return;
-            }
-
-            const pointer = this.fabricCanvas.getPointer(opt.e);
-            let width = pointer.x - this.startPoint.x;
-            let height = pointer.y - this.startPoint.y;
-            let left = this.startPoint.x;
-            let top = this.startPoint.y;
-
-            if (width < 0) {
-              left = pointer.x;
-              width = Math.abs(width);
-            }
-            if (height < 0) {
-              top = pointer.y;
-              height = Math.abs(height);
-            }
-
-            width = Math.min(width, this.fabricCanvas.width - left);
-            height = Math.min(height, this.fabricCanvas.height - top);
-            left = Math.max(0, Math.min(left, this.fabricCanvas.width - width));
-            top = Math.max(0, Math.min(top, this.fabricCanvas.height - height));
-
-            this.rect.set({ left, top, width, height });
-            this.rect.setCoords();
-            this.updateInputsFromRect();
-            this.fabricCanvas.requestRenderAll();
-          }
-
-          finishDrawing() {
-            if (!this.drawing || !this.rect || !this.fabricCanvas) {
-              return;
-            }
-
-            this.drawing = false;
-            this.clampRect(this.rect);
-            this.rect.set({
-              selectable: true,
-              evented: true,
-              hasBorders: true,
-              hasControls: true,
-              lockScalingFlip: true,
-            });
-
-            this.rect.on('moving', () => {
-              this.clampRect(this.rect);
-              this.updateInputsFromRect();
-            });
-            this.rect.on('scaling', () => {
-              this.clampRect(this.rect);
-              this.updateInputsFromRect();
-            });
-
-            this.fabricCanvas.bringToFront(this.rect);
-            this.fabricCanvas.setActiveObject(this.rect);
-            this.updateInputsFromRect();
-            this.fabricCanvas.requestRenderAll();
-          }
-
-          objectModified(event) {
-            if (event.target !== this.rect) {
-              return;
-            }
-            this.clampRect(this.rect);
-            this.updateInputsFromRect();
-            this.fabricCanvas.bringToFront(this.rect);
-            this.fabricCanvas.requestRenderAll();
-          }
-
-          clampRect(rect) {
-            if (!rect || !this.fabricCanvas) {
-              return;
-            }
-            const metrics = this.normaliseRect(rect);
-            if (!metrics) {
-              return;
-            }
-            metrics.left = Math.max(0, Math.min(metrics.left, this.fabricCanvas.width - metrics.width));
-            metrics.top = Math.max(0, Math.min(metrics.top, this.fabricCanvas.height - metrics.height));
-            metrics.width = Math.max(1, Math.min(metrics.width, this.fabricCanvas.width - metrics.left));
-            metrics.height = Math.max(1, Math.min(metrics.height, this.fabricCanvas.height - metrics.top));
-            rect.set({
-              left: metrics.left,
-              top: metrics.top,
-              width: metrics.width,
-              height: metrics.height,
-              scaleX: 1,
-              scaleY: 1,
-            });
-            rect.setCoords();
-          }
-
-          normaliseRect(rect) {
-            if (!rect) {
-              return null;
-            }
-            const width = rect.width * rect.scaleX;
-            const height = rect.height * rect.scaleY;
-            return {
-              left: Math.round(rect.left),
-              top: Math.round(rect.top),
-              width: Math.round(width),
-              height: Math.round(height),
-            };
-          }
-
-          convertToNatural(metrics) {
-            if (!metrics || !this.naturalWidth || !this.naturalHeight || !this.fabricCanvas) {
-              return null;
-            }
-            const scaleX = this.naturalWidth / this.fabricCanvas.width;
-            const scaleY = this.naturalHeight / this.fabricCanvas.height;
-            return {
-              left: Math.round(metrics.left * scaleX),
-              top: Math.round(metrics.top * scaleY),
-              width: Math.round(metrics.width * scaleX),
-              height: Math.round(metrics.height * scaleY),
-            };
-          }
-
-          updateInputsFromRect() {
-            const displayMetrics = this.normaliseRect(this.rect);
-            const naturalMetrics = this.convertToNatural(displayMetrics);
-
-            this.fieldTargets.forEach((input) => {
-              const fieldName = input.getAttribute('data-field-name');
-              if (!naturalMetrics) {
-                input.value = '';
-                return;
-              }
-              if (fieldName === 'pos_x') {
-                input.value = naturalMetrics.left;
-              } else if (fieldName === 'pos_y') {
-                input.value = naturalMetrics.top;
-              } else if (fieldName === 'width') {
-                input.value = naturalMetrics.width;
-              } else if (fieldName === 'height') {
-                input.value = naturalMetrics.height;
-              }
-            });
-          }
-
-          toggleSection(element, visible) {
-            if (!element) {
-              return;
-            }
-            element.hidden = !visible;
-          }
-
-          uploadImage(file) {
-            const formData = new FormData();
-            formData.append('image', file);
-            formData.append('title', file.name);
-
-            return fetch('/admin/asset-composer/upload/', {
-              method: 'POST',
-              headers: {
-                'X-CSRFToken': this.csrfToken,
-              },
-              body: formData,
-            }).then((response) => {
-              if (!response.ok) {
-                throw new Error('Upload failed');
-              }
-              return response.json();
-            });
-          }
-
-          fetchImageDetails(imageId) {
-            return fetch(`/admin/asset-composer/image/${imageId}/`, {
-              headers: {
-                'X-CSRFToken': this.csrfToken,
-              },
-            }).then((response) => {
-              if (!response.ok) {
-                throw new Error('Unable to load the selected image.');
-              }
-              return response.json();
-            });
-          }
-
-          normaliseString(value) {
-            return (value || '').toString();
-          }
-
-          getCookie(name) {
-            if (typeof document === 'undefined') {
-              return null;
-            }
-            const value = `; ${document.cookie}`;
-            const parts = value.split(`; ${name}=`);
-            if (parts.length === 2) {
-              return parts.pop().split(';').shift();
-            }
-            return null;
-          }
+      parsePageId(value) {
+        if (!value && value !== 0) {
+          return null;
         }
-      );
+        const parsed = parseInt(value, 10);
+        return Number.isNaN(parsed) ? null : parsed;
+      }
+
+      registerTargets(names) {
+        names.forEach((name) => {
+          const target = this.element.querySelector(`[data-asset-composer-target="${name}"]`);
+          this.targets[name] = target || null;
+          if (target) {
+            this[`${name}Target`] = target;
+          }
+        });
+      }
+
+      connect() {
+        if (!this.canvasTarget) {
+          console.error('Asset composer canvas element was not found.');
+          return;
+        }
+
+        if (typeof fabric === 'undefined') {
+          console.error('Fabric.js failed to load for the asset composer panel.');
+          this.report('Fabric.js could not be loaded. Please check your network connection.', 'error');
+          return;
+        }
+
+        this.csrfToken = (window.wagtailConfig && window.wagtailConfig.CSRF_TOKEN) || this.getCookie('csrftoken');
+        this.maxDimension = 1600;
+        this.resetState();
+        this.setupCanvas();
+        this.bindEvents();
+
+        if (!this.pageId && this.saveTarget) {
+          this.saveTarget.disabled = true;
+          this.saveTarget.title = 'Save the page before creating compositions.';
+        }
+      }
+
+      bindEvents() {
+        if (this.uploadTarget) {
+          this.uploadTarget.addEventListener('change', this.boundHandleUpload);
+        }
+        if (this.chooseTarget) {
+          this.chooseTarget.addEventListener('click', this.boundOpenChooser);
+        }
+        if (this.resetTarget) {
+          this.resetTarget.addEventListener('click', this.boundReset);
+        }
+        if (this.saveTarget) {
+          this.saveTarget.addEventListener('click', this.boundSave);
+        }
+      }
+
+      unbindEvents() {
+        if (this.uploadTarget) {
+          this.uploadTarget.removeEventListener('change', this.boundHandleUpload);
+        }
+        if (this.chooseTarget) {
+          this.chooseTarget.removeEventListener('click', this.boundOpenChooser);
+        }
+        if (this.resetTarget) {
+          this.resetTarget.removeEventListener('click', this.boundReset);
+        }
+        if (this.saveTarget) {
+          this.saveTarget.removeEventListener('click', this.boundSave);
+        }
+      }
+
+      destroy() {
+        this.unbindEvents();
+        if (this.fabricCanvas) {
+          this.fabricCanvas.off('mouse:down', this.startDrawingHandler);
+          this.fabricCanvas.off('mouse:move', this.continueDrawingHandler);
+          this.fabricCanvas.off('mouse:up', this.finishDrawingHandler);
+          this.fabricCanvas.off('object:modified', this.objectModifiedHandler);
+          this.fabricCanvas.dispose();
+          this.fabricCanvas = null;
+        }
+      }
+
+      resetState() {
+        this.imageLoaded = false;
+        this.naturalWidth = 0;
+        this.naturalHeight = 0;
+        this.drawing = false;
+        this.startPoint = null;
+        this.rect = null;
+        this.pendingTitle = null;
+      }
+
+      setupCanvas() {
+        this.fabricCanvas = new fabric.Canvas(this.canvasTarget, {
+          selection: false,
+          preserveObjectStacking: true,
+          backgroundColor: '#f8f8f8',
+        });
+
+        this.startDrawingHandler = this.startDrawing.bind(this);
+        this.continueDrawingHandler = this.continueDrawing.bind(this);
+        this.finishDrawingHandler = this.finishDrawing.bind(this);
+        this.objectModifiedHandler = this.objectModified.bind(this);
+
+        this.fabricCanvas.on('mouse:down', this.startDrawingHandler);
+        this.fabricCanvas.on('mouse:move', this.continueDrawingHandler);
+        this.fabricCanvas.on('mouse:up', this.finishDrawingHandler);
+        this.fabricCanvas.on('object:modified', this.objectModifiedHandler);
+      }
+
+      handleUpload(event) {
+        const [file] = event.target.files || [];
+        if (!file) {
+          return;
+        }
+
+        this.pendingTitle = file.name;
+        const objectUrl = URL.createObjectURL(file);
+        this.setImageFromUrl(objectUrl)
+          .catch((error) => {
+            console.error(error);
+          })
+          .finally(() => {
+            URL.revokeObjectURL(objectUrl);
+          });
+
+        this.uploadImage(file)
+          .then((data) => this.applySourceImage(data, { notify: true }))
+          .catch((error) => {
+            console.error(error);
+            this.report('Failed to upload image.', 'error');
+          })
+          .finally(() => {
+            event.target.value = '';
+          });
+      }
+
+      openChooser(event) {
+        if (event) {
+          event.preventDefault();
+        }
+        const chooserUrl = (window.chooserUrls && window.chooserUrls.imageChooser) || '/admin/images/chooser/';
+        if (!window.ModalWorkflow) {
+          this.report('Image chooser is not available.', 'warning');
+          return;
+        }
+
+        window.ModalWorkflow({
+          url: chooserUrl,
+          responses: {
+            imageChosen: (result) => {
+              this.fetchImageDetails(result.id)
+                .then((data) => this.applySourceImage(data, { notify: true }))
+                .catch((error) => {
+                  console.error(error);
+                  this.report(error.message || 'Unable to load the selected image.', 'error');
+                });
+            },
+          },
+        });
+      }
+
+      reset(event) {
+        if (event) {
+          event.preventDefault();
+        }
+        this.clearRectangle();
+        this.report('Rectangle cleared.', 'info');
+      }
+
+      save(event) {
+        if (event) {
+          event.preventDefault();
+        }
+
+        if (!this.pageId) {
+          this.report('Save the page before creating compositions.', 'warning');
+          return;
+        }
+
+        if (!this.sourceTarget || !this.sourceTarget.value) {
+          this.report('Upload or choose an image before saving.', 'warning');
+          return;
+        }
+
+        const displayMetrics = this.normaliseRect(this.rect);
+        const naturalMetrics = this.convertToNatural(displayMetrics);
+        if (!naturalMetrics || naturalMetrics.width <= 0 || naturalMetrics.height <= 0) {
+          this.report('Draw a rectangle on the canvas before saving.', 'warning');
+          return;
+        }
+
+        const payload = {
+          source_image: parseInt(this.sourceTarget.value, 10),
+          generated_image: this.fabricCanvas.toDataURL({ format: 'png' }),
+          width: naturalMetrics.width,
+          height: naturalMetrics.height,
+          pos_x: naturalMetrics.left,
+          pos_y: naturalMetrics.top,
+          canvas_width: Math.round(this.naturalWidth || this.fabricCanvas.width || 0),
+          canvas_height: Math.round(this.naturalHeight || this.fabricCanvas.height || 0),
+          title: this.pendingTitle || undefined,
+        };
+
+        this.toggleButton(this.saveTarget, true);
+        fetch(`/admin/asset-composer/${this.pageId}/save/`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': this.csrfToken,
+          },
+          body: JSON.stringify(payload),
+        })
+          .then(async (response) => {
+            if (!response.ok) {
+              let errorMessage = 'Unable to save composition';
+              try {
+                const data = await response.json();
+                errorMessage = data.error || errorMessage;
+              } catch (error) {
+                // Ignore JSON parse failure
+              }
+              throw new Error(errorMessage);
+            }
+            return response.json();
+          })
+          .then((data) => {
+            this.report('Composition saved to the page.', 'success');
+            this.element.dispatchEvent(new CustomEvent('asset-composer:saved', { detail: data }));
+          })
+          .catch((error) => {
+            console.error(error);
+            this.report(error.message || 'Failed to save composition.', 'error');
+          })
+          .finally(() => {
+            this.toggleButton(this.saveTarget, false);
+          });
+      }
+
+      toggleButton(button, loading) {
+        if (!button) {
+          return;
+        }
+        button.disabled = loading;
+        if (loading) {
+          button.dataset.originalText = button.textContent;
+          button.textContent = 'Saving…';
+        } else if (button.dataset.originalText) {
+          button.textContent = button.dataset.originalText;
+          delete button.dataset.originalText;
+        }
+      }
+
+      report(message, level) {
+        if (this.statusTarget) {
+          this.statusTarget.textContent = message;
+          this.statusTarget.hidden = false;
+        }
+        if (window.wagtail && window.wagtail.alert) {
+          window.wagtail.alert(message, level || 'info');
+        }
+      }
+
+      async applySourceImage(data, { notify } = {}) {
+        if (!data || !data.id || !data.file_url) {
+          throw new Error('Missing image data');
+        }
+
+        this.pendingTitle = data.title || this.pendingTitle;
+        if (this.sourceTarget) {
+          this.sourceTarget.value = data.id;
+        }
+        if (this.statusTarget) {
+          this.statusTarget.textContent = `Selected image: ${data.title || 'Untitled'} (${data.width}×${data.height})`;
+          this.statusTarget.hidden = false;
+        }
+
+        await this.setImageFromUrl(data.file_url, data.width, data.height);
+        if (notify) {
+          this.report('Image loaded.', 'success');
+        }
+      }
+
+      async setImageFromUrl(url, naturalWidth, naturalHeight) {
+        if (!url) {
+          throw new Error('No image URL provided');
+        }
+
+        const options = {};
+        if (this.shouldUseCrossOrigin(url)) {
+          options.crossOrigin = 'anonymous';
+        }
+
+        const image = await this.loadFabricImage(url, options);
+        const intrinsicWidth =
+          naturalWidth || image.width || (image._originalElement && image._originalElement.naturalWidth) || 0;
+        const intrinsicHeight =
+          naturalHeight || image.height || (image._originalElement && image._originalElement.naturalHeight) || 0;
+        if (!intrinsicWidth || !intrinsicHeight) {
+          throw new Error('Unable to determine image dimensions');
+        }
+
+        const largestSide = Math.max(intrinsicWidth, intrinsicHeight);
+        const scale = largestSide > this.maxDimension ? this.maxDimension / largestSide : 1;
+        const displayWidth = Math.max(1, Math.round(intrinsicWidth * scale));
+        const displayHeight = Math.max(1, Math.round(intrinsicHeight * scale));
+
+        this.fabricCanvas.setDimensions({ width: displayWidth, height: displayHeight });
+        this.canvasTarget.width = displayWidth;
+        this.canvasTarget.height = displayHeight;
+        this.canvasTarget.style.width = `${displayWidth}px`;
+        this.canvasTarget.style.height = `${displayHeight}px`;
+        this.fabricCanvas.calcOffset();
+
+        const scaleX = displayWidth / intrinsicWidth;
+        const scaleY = displayHeight / intrinsicHeight;
+        image.set({
+          originX: 'left',
+          originY: 'top',
+          selectable: false,
+          evented: false,
+          hoverCursor: 'default',
+        });
+
+        this.fabricCanvas.setBackgroundImage(
+          image,
+          () => {
+            this.fabricCanvas.renderAll();
+          },
+          {
+            originX: 'left',
+            originY: 'top',
+            left: 0,
+            top: 0,
+            scaleX,
+            scaleY,
+          }
+        );
+
+        this.naturalWidth = intrinsicWidth;
+        this.naturalHeight = intrinsicHeight;
+        this.imageLoaded = true;
+        this.clearRectangle();
+        this.toggleSection(this.previewTarget, true);
+        this.toggleSection(this.inputsTarget, true);
+        this.toggleSection(this.actionsTarget, true);
+        this.fabricCanvas.renderAll();
+      }
+
+      loadFabricImage(url, options) {
+        return new Promise((resolve, reject) => {
+          fabric.Image.fromURL(
+            url,
+            (img, isError) => {
+              if (!img || isError) {
+                reject(new Error('Unable to load the selected image.'));
+              } else {
+                resolve(img);
+              }
+            },
+            options
+          );
+        });
+      }
+
+      shouldUseCrossOrigin(url) {
+        try {
+          const parsed = new URL(url, window.location.origin);
+          return parsed.origin !== window.location.origin;
+        } catch (error) {
+          return false;
+        }
+      }
+
+      clearRectangle() {
+        if (this.rect && this.fabricCanvas) {
+          this.fabricCanvas.remove(this.rect);
+        }
+        this.rect = null;
+        this.updateInputsFromRect();
+        if (this.fabricCanvas) {
+          this.fabricCanvas.discardActiveObject();
+          this.fabricCanvas.requestRenderAll();
+        }
+      }
+
+      startDrawing(opt) {
+        if (!this.imageLoaded || !this.fabricCanvas) {
+          return;
+        }
+        if (opt.target) {
+          return;
+        }
+
+        this.drawing = true;
+        this.startPoint = this.fabricCanvas.getPointer(opt.e);
+        this.clearRectangle();
+
+        this.rect = new fabric.Rect({
+          left: this.startPoint.x,
+          top: this.startPoint.y,
+          width: 1,
+          height: 1,
+          fill: 'rgba(15, 111, 255, 0.35)',
+          stroke: '#0f6fff',
+          strokeWidth: 3,
+          selectable: false,
+          evented: false,
+          objectCaching: false,
+          originX: 'left',
+          originY: 'top',
+          lockRotation: true,
+          transparentCorners: false,
+          cornerColor: '#ffffff',
+          cornerStrokeColor: '#0f6fff',
+          borderColor: '#0f6fff',
+        });
+
+        this.fabricCanvas.add(this.rect);
+        this.fabricCanvas.bringToFront(this.rect);
+        this.fabricCanvas.requestRenderAll();
+      }
+
+      continueDrawing(opt) {
+        if (!this.drawing || !this.rect || !this.fabricCanvas) {
+          return;
+        }
+
+        const pointer = this.fabricCanvas.getPointer(opt.e);
+        let width = pointer.x - this.startPoint.x;
+        let height = pointer.y - this.startPoint.y;
+        let left = this.startPoint.x;
+        let top = this.startPoint.y;
+
+        if (width < 0) {
+          left = pointer.x;
+          width = Math.abs(width);
+        }
+        if (height < 0) {
+          top = pointer.y;
+          height = Math.abs(height);
+        }
+
+        width = Math.min(width, this.fabricCanvas.width - left);
+        height = Math.min(height, this.fabricCanvas.height - top);
+        left = Math.max(0, Math.min(left, this.fabricCanvas.width - width));
+        top = Math.max(0, Math.min(top, this.fabricCanvas.height - height));
+
+        this.rect.set({ left, top, width, height });
+        this.rect.setCoords();
+        this.updateInputsFromRect();
+        this.fabricCanvas.requestRenderAll();
+      }
+
+      finishDrawing() {
+        if (!this.drawing || !this.rect || !this.fabricCanvas) {
+          return;
+        }
+
+        this.drawing = false;
+        this.clampRect(this.rect);
+        this.rect.set({
+          selectable: true,
+          evented: true,
+          hasBorders: true,
+          hasControls: true,
+          lockScalingFlip: true,
+        });
+
+        this.rect.on('moving', () => {
+          this.clampRect(this.rect);
+          this.updateInputsFromRect();
+        });
+        this.rect.on('scaling', () => {
+          this.clampRect(this.rect);
+          this.updateInputsFromRect();
+        });
+
+        this.fabricCanvas.bringToFront(this.rect);
+        this.fabricCanvas.setActiveObject(this.rect);
+        this.updateInputsFromRect();
+        this.fabricCanvas.requestRenderAll();
+      }
+
+      objectModified(event) {
+        if (event.target !== this.rect) {
+          return;
+        }
+        this.clampRect(this.rect);
+        this.updateInputsFromRect();
+        this.fabricCanvas.bringToFront(this.rect);
+        this.fabricCanvas.requestRenderAll();
+      }
+
+      clampRect(rect) {
+        if (!rect || !this.fabricCanvas) {
+          return;
+        }
+        const metrics = this.normaliseRect(rect);
+        if (!metrics) {
+          return;
+        }
+        metrics.left = Math.max(0, Math.min(metrics.left, this.fabricCanvas.width - metrics.width));
+        metrics.top = Math.max(0, Math.min(metrics.top, this.fabricCanvas.height - metrics.height));
+        metrics.width = Math.max(1, Math.min(metrics.width, this.fabricCanvas.width - metrics.left));
+        metrics.height = Math.max(1, Math.min(metrics.height, this.fabricCanvas.height - metrics.top));
+        rect.set({
+          left: metrics.left,
+          top: metrics.top,
+          width: metrics.width,
+          height: metrics.height,
+          scaleX: 1,
+          scaleY: 1,
+        });
+        rect.setCoords();
+      }
+
+      normaliseRect(rect) {
+        if (!rect) {
+          return null;
+        }
+        const width = rect.width * rect.scaleX;
+        const height = rect.height * rect.scaleY;
+        return {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(width),
+          height: Math.round(height),
+        };
+      }
+
+      convertToNatural(metrics) {
+        if (!metrics || !this.naturalWidth || !this.naturalHeight || !this.fabricCanvas) {
+          return null;
+        }
+        const scaleX = this.naturalWidth / this.fabricCanvas.width;
+        const scaleY = this.naturalHeight / this.fabricCanvas.height;
+        return {
+          left: Math.round(metrics.left * scaleX),
+          top: Math.round(metrics.top * scaleY),
+          width: Math.round(metrics.width * scaleX),
+          height: Math.round(metrics.height * scaleY),
+        };
+      }
+
+      updateInputsFromRect() {
+        const displayMetrics = this.normaliseRect(this.rect);
+        const naturalMetrics = this.convertToNatural(displayMetrics);
+
+        this.fieldTargets.forEach((input) => {
+          const fieldName = input.getAttribute('data-field-name');
+          if (!naturalMetrics) {
+            input.value = '';
+            return;
+          }
+          if (fieldName === 'pos_x') {
+            input.value = naturalMetrics.left;
+          } else if (fieldName === 'pos_y') {
+            input.value = naturalMetrics.top;
+          } else if (fieldName === 'width') {
+            input.value = naturalMetrics.width;
+          } else if (fieldName === 'height') {
+            input.value = naturalMetrics.height;
+          }
+        });
+      }
+
+      toggleSection(element, visible) {
+        if (!element) {
+          return;
+        }
+        element.hidden = !visible;
+      }
+
+      uploadImage(file) {
+        const formData = new FormData();
+        formData.append('image', file);
+        formData.append('title', file.name);
+
+        return fetch('/admin/asset-composer/upload/', {
+          method: 'POST',
+          headers: {
+            'X-CSRFToken': this.csrfToken,
+          },
+          body: formData,
+        }).then((response) => {
+          if (!response.ok) {
+            throw new Error('Upload failed');
+          }
+          return response.json();
+        });
+      }
+
+      fetchImageDetails(imageId) {
+        return fetch(`/admin/asset-composer/image/${imageId}/`, {
+          headers: {
+            'X-CSRFToken': this.csrfToken,
+          },
+        }).then((response) => {
+          if (!response.ok) {
+            throw new Error('Unable to load the selected image.');
+          }
+          return response.json();
+        });
+      }
+
+      getCookie(name) {
+        if (typeof document === 'undefined') {
+          return null;
+        }
+        const value = `; ${document.cookie}`;
+        const parts = value.split(`; ${name}=`);
+        if (parts.length === 2) {
+          return parts.pop().split(';').shift();
+        }
+        return null;
+      }
     }
 
-    if (window.wagtail && window.wagtail.app) {
-      registerController(window.wagtail.app);
-    } else {
-      document.addEventListener('wagtail:load', function (event) {
-        if (event.detail && event.detail.app) {
-          registerController(event.detail.app);
+    function initAssetComposerPanels() {
+      document.querySelectorAll('[data-asset-composer-root]').forEach((element) => {
+        if (!element.assetComposerInstance) {
+          element.assetComposerInstance = new AssetComposer(element);
         }
       });
     }
+
+    function destroyAssetComposerPanels() {
+      document.querySelectorAll('[data-asset-composer-root]').forEach((element) => {
+        if (element.assetComposerInstance && typeof element.assetComposerInstance.destroy === 'function') {
+          element.assetComposerInstance.destroy();
+          delete element.assetComposerInstance;
+        }
+      });
+    }
+
+    if (document.readyState !== 'loading') {
+      initAssetComposerPanels();
+    } else {
+      document.addEventListener('DOMContentLoaded', initAssetComposerPanels);
+    }
+
+    document.addEventListener('wagtail:load', initAssetComposerPanels);
+    window.addEventListener('beforeunload', destroyAssetComposerPanels);
   })();
 </script>
