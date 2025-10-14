@@ -1,0 +1,39 @@
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pyc
+*.pkl
+
+# Virtual environments
+.venv/
+.uv/
+.env
+.envs/
+
+
+# Package metadata
+*.egg-info/
+pip-wheel-metadata/
+build/
+dist/
+
+# Wagtail/Django-specific
+mainsite/settings/local.py
+*.sqlite3
+/staticfiles/         # For collectstatic output
+/static/
+/media/               # User-uploaded files in development
+/media/*
+*.log
+
+
+# Migrations cache (keep migrations .py files if under version control)
+**/migrations/__pycache__/
+**/migrations/*.pyc
+
+# Other
+crt/
+
+mysite/db.sqlite3
