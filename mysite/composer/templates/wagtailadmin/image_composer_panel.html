@@ -132,6 +132,7 @@
 
     const fabricCanvas = new fabric.Canvas(canvasEl, {
       selection: false,
+      preserveObjectStacking: true,
       backgroundColor: '#f8f8f8',
     });
 
@@ -142,6 +143,7 @@
       drawing: false,
       startPoint: null,
       rect: null,
+      backgroundImage: null,
     };
 
     function setHidden(el, hidden) {
@@ -252,7 +254,7 @@
         top: state.startPoint.y,
         width: 1,
         height: 1,
-        fill: 'rgba(0, 176, 255, 0.2)',
+        fill: 'rgba(0, 176, 255, 0.25)',
         stroke: '#00b0ff',
         strokeWidth: 2,
         selectable: false,
@@ -352,15 +354,29 @@
           fabricCanvas.setBackgroundColor('#f8f8f8', fabricCanvas.renderAll.bind(fabricCanvas));
           fabricCanvas.setWidth(displayWidth);
           fabricCanvas.setHeight(displayHeight);
-          fabricCanvas.setBackgroundImage(
-            img,
-            fabricCanvas.renderAll.bind(fabricCanvas),
-            {
-              scaleX: displayWidth / img.width,
-              scaleY: displayHeight / img.height,
-            }
-          );
 
+          if (state.backgroundImage) {
+            fabricCanvas.remove(state.backgroundImage);
+            state.backgroundImage = null;
+          }
+
+          const scaledImage = img.set({
+            left: 0,
+            top: 0,
+            selectable: false,
+            evented: false,
+            hoverCursor: 'default',
+          });
+
+          const scaleX = displayWidth / img.width;
+          const scaleY = displayHeight / img.height;
+          scaledImage.scaleX = scaleX;
+          scaledImage.scaleY = scaleY;
+
+          fabricCanvas.add(scaledImage);
+          fabricCanvas.sendToBack(scaledImage);
+
+          state.backgroundImage = scaledImage;
           state.imageLoaded = true;
           state.naturalWidth = naturalWidth || img.width;
           state.naturalHeight = naturalHeight || img.height;
@@ -368,6 +384,7 @@
           setHidden(preview, false);
           setHidden(inputsWrapper, false);
           setHidden(actionsWrapper, false);
+          fabricCanvas.renderAll();
         },
         {
           crossOrigin: 'anonymous',
