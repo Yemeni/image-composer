@@ -1,21 +1,210 @@
 {% extends "base.html" %}
-{% load static %}
 
 {% block body_class %}template-homepage{% endblock %}
 
 {% block extra_css %}
+  {{ block.super }}
+  <style>
+    .home {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 2rem 1.5rem 4rem;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
 
-{% comment %}
-Delete the line below if you're just getting started and want to remove the welcome screen!
-{% endcomment %}
-<link rel="stylesheet" href="{% static 'css/welcome_page.css' %}">
-{% endblock extra_css %}
+    .home__intro {
+      margin-bottom: 2rem;
+    }
+
+    .home__intro p {
+      margin: 0.5rem 0 0;
+      color: #4a4a4a;
+      font-size: 1rem;
+      line-height: 1.6;
+    }
+
+    .home__composer {
+      border: 1px solid #e0e0e0;
+      border-radius: 12px;
+      padding: 1.5rem;
+      background: #fafbff;
+      box-shadow: 0 12px 30px rgba(20, 30, 50, 0.05);
+    }
+
+    .home__composer h2 {
+      margin-top: 0;
+    }
+
+    .home__composer-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .home__composer-filename {
+      color: #5f6b7c;
+      font-size: 0.95rem;
+    }
+
+    .home__canvas-wrapper {
+      --canvas-width: 640px;
+      width: min(var(--canvas-width), 100%);
+      border: 1px solid #d4d9e2;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #fff;
+      position: relative;
+    }
+
+    .home__canvas-wrapper::after {
+      content: "";
+      display: block;
+      padding-bottom: 56.25%;
+      pointer-events: none;
+    }
+
+    .home__canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .home__note {
+      margin-top: 1.5rem;
+      color: #64748b;
+      font-size: 0.9rem;
+    }
+  </style>
+{% endblock %}
 
 {% block content %}
+<main class="home">
+  <section class="home__intro">
+    <h1>{{ page.title }}</h1>
+    {% if page.search_description %}
+      <p>{{ page.search_description }}</p>
+    {% else %}
+      <p>Upload an image below to see how Fabric.js renders it on the canvas. This mirrors the admin asset composer panel.</p>
+    {% endif %}
+  </section>
 
-{% comment %}
-Delete the line below if you're just getting started and want to remove the welcome screen!
-{% endcomment %}
-{% include 'home/welcome_page.html' %}
+  <section class="home__composer">
+    <h2>Try the Fabric.js preview</h2>
+    <div class="home__composer-controls">
+      <label class="w-btn w-btn--primary" style="cursor:pointer;">
+        <input type="file" accept="image/*" class="home__file" data-home-composer-input hidden>
+        Choose an image
+      </label>
+      <span class="home__composer-filename" data-home-composer-filename>No file chosen</span>
+    </div>
 
-{% endblock content %}
+    <div class="home__canvas-wrapper" data-home-composer-wrapper>
+      <canvas class="home__canvas" width="640" height="360" data-home-composer-canvas aria-label="Fabric.js preview canvas"></canvas>
+    </div>
+
+    <p class="home__note">The canvas automatically scales to fit images up to 900px wide while preserving their aspect ratio.</p>
+  </section>
+</main>
+{% endblock %}
+
+{% block extra_js %}
+  {{ block.super }}
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.0/fabric.min.js" crossorigin="anonymous"></script>
+  <script>
+    (function() {
+      const MAX_WIDTH = 900;
+      const DEFAULT_WIDTH = 640;
+      const DEFAULT_HEIGHT = 360;
+
+      function ready(callback) {
+        if (document.readyState === "loading") {
+          document.addEventListener("DOMContentLoaded", callback, { once: true });
+        } else {
+          callback();
+        }
+      }
+
+      function initialise() {
+        const canvasEl = document.querySelector("[data-home-composer-canvas]");
+        const fileInput = document.querySelector("[data-home-composer-input]");
+        const filename = document.querySelector("[data-home-composer-filename]");
+        const wrapper = document.querySelector("[data-home-composer-wrapper]");
+
+        if (!canvasEl || !fileInput || !wrapper || !window.fabric) {
+          return;
+        }
+
+        const canvas = new window.fabric.Canvas(canvasEl, {
+          selection: false,
+          preserveObjectStacking: true
+        });
+
+        function resetCanvas() {
+          canvas.setBackgroundImage(null, canvas.renderAll.bind(canvas));
+          canvas.setWidth(DEFAULT_WIDTH);
+          canvas.setHeight(DEFAULT_HEIGHT);
+          wrapper.style.setProperty("--canvas-width", DEFAULT_WIDTH + "px");
+          canvas.requestRenderAll();
+        }
+
+        resetCanvas();
+
+        fileInput.addEventListener("change", function(event) {
+          const file = event.target.files && event.target.files[0];
+          if (!file) {
+            filename.textContent = "No file chosen";
+            resetCanvas();
+            return;
+          }
+
+          filename.textContent = file.name;
+          const objectUrl = URL.createObjectURL(file);
+          window.fabric.Image.fromURL(
+            objectUrl,
+            function(image) {
+              const scale = Math.min(1, MAX_WIDTH / image.width);
+              const targetWidth = Math.max(1, Math.round(image.width * scale));
+              const targetHeight = Math.max(1, Math.round(image.height * scale));
+
+              if (scale !== 1) {
+                image.scale(scale);
+              }
+
+              image.set({ selectable: false, evented: false });
+
+              canvas.setWidth(targetWidth);
+              canvas.setHeight(targetHeight);
+              wrapper.style.setProperty("--canvas-width", targetWidth + "px");
+
+              canvas.setBackgroundImage(null, canvas.renderAll.bind(canvas));
+              canvas.setBackgroundImage(image, canvas.renderAll.bind(canvas), {
+                originX: "left",
+                originY: "top"
+              });
+
+              canvas.requestRenderAll();
+              URL.revokeObjectURL(objectUrl);
+            },
+            {}
+          );
+        });
+      }
+
+      ready(function() {
+        if (window.fabric) {
+          initialise();
+        } else {
+          const check = setInterval(function() {
+            if (window.fabric) {
+              clearInterval(check);
+              initialise();
+            }
+          }, 50);
+        }
+      });
+    })();
+  </script>
+{% endblock %}

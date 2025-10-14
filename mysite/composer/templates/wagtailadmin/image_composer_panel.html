@@ -1,0 +1,208 @@
+{% load static %}
+
+<div class="w-panel asset-composer" data-controller="asset-composer" data-asset-composer>
+  <div class="asset-composer__header">
+    <label class="w-field__label">Asset composer preview</label>
+    <p class="asset-composer__help">Upload an image to see it rendered behind the Fabric.js canvas.</p>
+  </div>
+
+  <div class="asset-composer__controls">
+    <input type="file" accept="image/*" class="asset-composer__file" aria-label="Upload image for composer">
+    <span class="asset-composer__filename" data-asset-composer-target="filename">No file chosen</span>
+  </div>
+
+  <div class="asset-composer__canvas-wrapper">
+    <canvas class="asset-composer__canvas" width="640" height="360" aria-label="Image composer canvas"></canvas>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.0/fabric.min.js" crossorigin="anonymous"></script>
+<script>
+(function() {
+  const INITIAL_WIDTH = 640;
+  const INITIAL_HEIGHT = 360;
+  const MAX_WIDTH = 900;
+
+  function ready(callback) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", callback, { once: true });
+    } else {
+      callback();
+    }
+  }
+
+  function whenFabricAvailable(callback) {
+    if (window.fabric && typeof window.fabric.Canvas === "function") {
+      callback();
+      return;
+    }
+
+    const observer = setInterval(function() {
+      if (window.fabric && typeof window.fabric.Canvas === "function") {
+        clearInterval(observer);
+        callback();
+      }
+    }, 50);
+  }
+
+  function loadImageToCanvas(canvas, sourceUrl, element, cleanup) {
+    window.fabric.Image.fromURL(
+      sourceUrl,
+      function(image) {
+        const scale = Math.min(1, MAX_WIDTH / image.width);
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+
+        image.set({ selectable: false, evented: false });
+        if (scale !== 1) {
+          image.scale(scale);
+        }
+
+        canvas.setWidth(width);
+        canvas.setHeight(height);
+        canvas.setBackgroundImage(null, canvas.renderAll.bind(canvas));
+        canvas.setBackgroundImage(image, canvas.renderAll.bind(canvas), {
+          originX: "left",
+          originY: "top"
+        });
+
+        element.querySelector(".asset-composer__canvas-wrapper").style.setProperty("--asset-composer-width", width + "px");
+        canvas.requestRenderAll();
+
+        if (cleanup) {
+          cleanup();
+        }
+      },
+      {}
+    );
+  }
+
+  function initialiseComposer(element) {
+    if (element.dataset.assetComposerInitialised === "true") {
+      return;
+    }
+    element.dataset.assetComposerInitialised = "true";
+
+    whenFabricAvailable(function() {
+      const canvasEl = element.querySelector(".asset-composer__canvas");
+      if (!canvasEl) {
+        return;
+      }
+
+      const fabricCanvas = new window.fabric.Canvas(canvasEl, {
+        selection: false,
+        preserveObjectStacking: true
+      });
+      element._assetComposerCanvas = fabricCanvas;
+
+      const wrapper = element.querySelector(".asset-composer__canvas-wrapper");
+      wrapper.style.setProperty("--asset-composer-width", INITIAL_WIDTH + "px");
+
+      const fileInput = element.querySelector(".asset-composer__file");
+      const filename = element.querySelector(".asset-composer__filename");
+
+      function resetCanvas() {
+        fabricCanvas.setWidth(INITIAL_WIDTH);
+        fabricCanvas.setHeight(INITIAL_HEIGHT);
+        fabricCanvas.setBackgroundImage(null, fabricCanvas.renderAll.bind(fabricCanvas));
+        wrapper.style.setProperty("--asset-composer-width", INITIAL_WIDTH + "px");
+        fabricCanvas.requestRenderAll();
+      }
+
+      resetCanvas();
+
+      fileInput.addEventListener("change", function(event) {
+        const file = event.target.files && event.target.files[0];
+        if (!file) {
+          filename.textContent = "No file chosen";
+          resetCanvas();
+          return;
+        }
+
+        filename.textContent = file.name;
+        const objectUrl = URL.createObjectURL(file);
+        loadImageToCanvas(
+          fabricCanvas,
+          objectUrl,
+          element,
+          function() {
+            URL.revokeObjectURL(objectUrl);
+          }
+        );
+      });
+    });
+  }
+
+  function connectStimulus() {
+    if (!window.StimulusModule || !window.StimulusModule.application) {
+      return;
+    }
+
+    const controller = class extends window.StimulusModule.Controller {
+      connect() {
+        initialiseComposer(this.element);
+      }
+
+      disconnect() {
+        if (this.element && this.element._assetComposerCanvas) {
+          this.element._assetComposerCanvas.dispose();
+          delete this.element._assetComposerCanvas;
+          this.element.dataset.assetComposerInitialised = "false";
+        }
+      }
+    };
+
+    if (!window.StimulusModule.assetComposerRegistered) {
+      window.StimulusModule.application.register("asset-composer", controller);
+      window.StimulusModule.assetComposerRegistered = true;
+    }
+  }
+
+  ready(function() {
+    connectStimulus();
+    document.querySelectorAll("[data-asset-composer]").forEach(initialiseComposer);
+  });
+})();
+</script>
+
+<style>
+  .asset-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .asset-composer__help {
+    margin: 0.25rem 0 0;
+    color: var(--w-color-text-subtle, #555);
+    font-size: 0.9rem;
+  }
+
+  .asset-composer__controls {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .asset-composer__filename {
+    color: var(--w-color-text-subtle, #666);
+    font-size: 0.9rem;
+  }
+
+  .asset-composer__canvas-wrapper {
+    --asset-composer-width: 640px;
+    max-width: 100%;
+    width: min(var(--asset-composer-width), 100%);
+    border: 1px solid var(--w-color-border, #d9d9d9);
+    border-radius: 0.5rem;
+    padding: 0.5rem;
+    background: var(--w-color-surface-menus, #fafafa);
+  }
+
+  .asset-composer__canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #fff;
+  }
+</style>
