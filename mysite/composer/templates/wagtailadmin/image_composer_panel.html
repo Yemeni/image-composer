@@ -275,15 +275,19 @@
         top: state.startPoint.y,
         width: 1,
         height: 1,
-        fill: 'rgba(0, 176, 255, 0.25)',
-        stroke: '#00b0ff',
-        strokeWidth: 2,
+        fill: 'rgba(255, 82, 82, 0.35)',
+        stroke: '#ff5252',
+        strokeWidth: 3,
         selectable: false,
         evented: false,
         objectCaching: false,
         originX: 'left',
         originY: 'top',
         lockRotation: true,
+        transparentCorners: false,
+        cornerColor: '#ff5252',
+        cornerStrokeColor: '#ffffff',
+        borderColor: '#ff5252',
       });
       state.rect = rect;
       fabricCanvas.add(rect);
@@ -398,8 +402,10 @@
 
         removeAllObjects();
 
-        fabricCanvas.setWidth(displayWidth);
-        fabricCanvas.setHeight(displayHeight);
+        fabricCanvas.setDimensions({ width: displayWidth, height: displayHeight });
+        canvasEl.style.width = `${displayWidth}px`;
+        canvasEl.style.height = `${displayHeight}px`;
+        fabricCanvas.calcOffset();
         fabricCanvas.setBackgroundColor('#f8f8f8', fabricCanvas.renderAll.bind(fabricCanvas));
 
         img.set({
@@ -416,7 +422,7 @@
         fabricCanvas.setBackgroundImage(
           img,
           function () {
-            fabricCanvas.renderAll();
+            fabricCanvas.requestRenderAll();
           },
           {
             originX: 'left',
@@ -425,6 +431,7 @@
             top: 0,
             scaleX,
             scaleY,
+            crossOrigin: 'anonymous',
           }
         );
 
@@ -437,6 +444,8 @@
         setHidden(inputsWrapper, false);
         setHidden(actionsWrapper, false);
         fabricCanvas.renderAll();
+      }, {
+        crossOrigin: 'anonymous',
       });
     }
 
