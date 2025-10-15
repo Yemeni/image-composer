@@ -1,31 +1,55 @@
 {% load static %}
 {% if composition_data %}
-  {{ composition_data|json_script:"asset-composer-initial" }}
+  {% with "asset-composer-initial-"|add:form.prefix as script_id %}
+    {{ composition_data|json_script:script_id }}
+  {% endwith %}
 {% endif %}
 
 <div
   class="w-panel asset-composer"
   data-controller="asset-composer"
   data-asset-composer
-  data-asset-composer-page-id="{{ instance.pk|default_if_none:'' }}"
-  data-asset-composer-initial-id="{% if composition_data %}asset-composer-initial{% endif %}"
+  data-asset-composer-prefix="{{ form.prefix }}"
+  data-asset-composer-initial-id="{% if composition_data %}asset-composer-initial-{{ form.prefix }}{% endif %}"
 >
+  <div class="asset-composer__hidden-fields">
+    {% for hidden in form.hidden_fields %}
+      {{ hidden }}
+    {% endfor %}
+  </div>
+
+  {% if form.non_field_errors %}
+    <ul class="asset-composer__errors">
+      {% for error in form.non_field_errors %}
+        <li>{{ error }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
   <div class="asset-composer__header">
-    <label class="w-field__label">Asset composer</label>
+    <label class="w-field__label" for="{{ form.source_image.id_for_label }}">Asset composer</label>
     <p class="asset-composer__help">
-      Upload an image, draw a rectangle with your mouse, and save the selection to generate a composed asset.
+      Upload an image, draw a rectangle with your mouse, and press “Store rectangle” to save the coordinates with this page.
     </p>
   </div>
 
   <div class="asset-composer__controls">
-    <label class="w-btn w-btn--secondary asset-composer__upload">
-      <input type="file" accept="image/*" class="asset-composer__file" hidden>
-      Upload image
+    <label class="w-btn w-btn--secondary asset-composer__upload" for="{{ form.source_image.id_for_label }}">
+      {{ form.source_image }}
+      <span>Upload image</span>
     </label>
     <span class="asset-composer__filename" data-asset-composer-target="filename">No file chosen</span>
     <button type="button" class="button button-small asset-composer__reset" data-asset-composer-action="reset" disabled>Reset rectangle</button>
     <button type="button" class="button button-small asset-composer__clear" data-asset-composer-action="clear" disabled>Clear image</button>
   </div>
+
+  {% if form.source_image.errors %}
+    <ul class="asset-composer__errors">
+      {% for error in form.source_image.errors %}
+        <li>{{ error }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
 
   <div class="asset-composer__canvas-wrapper">
     <canvas class="asset-composer__canvas" width="640" height="360" aria-label="Image composer canvas"></canvas>
@@ -51,8 +75,11 @@
   </dl>
 
   <div class="asset-composer__actions">
-    <button type="button" class="button w-btn--primary" data-asset-composer-action="save" disabled>Save composition</button>
-    <a href="{% if composition %}{{ composition.generated_image.url }}{% endif %}" class="button button-small asset-composer__download" data-asset-composer-download {% if not composition %}hidden{% endif %} target="_blank" rel="noopener">Download exported image</a>
+    <button type="button" class="button w-btn--primary" data-asset-composer-action="save" disabled>Store rectangle</button>
+    <a class="button button-small asset-composer__download" data-asset-composer-download hidden download>Download preview</a>
+    {% if composition_data and composition_data.generated_url %}
+      <a href="{{ composition_data.generated_url }}" class="button button-small" target="_blank" rel="noopener">Download saved export</a>
+    {% endif %}
     <span class="asset-composer__status" aria-live="polite"></span>
   </div>
 </div>
@@ -70,17 +97,6 @@
     } else {
       callback();
     }
-  }
-
-  function getCookie(name) {
-    const cookies = document.cookie ? document.cookie.split(";") : [];
-    for (let i = 0; i < cookies.length; i++) {
-      const cookie = cookies[i].trim();
-      if (cookie.startsWith(name + "=")) {
-        return decodeURIComponent(cookie.substring(name.length + 1));
-      }
-    }
-    return null;
   }
 
   function whenFabricAvailable(callback) {
@@ -133,6 +149,12 @@
     }
   }
 
+  function setHiddenValue(node, value) {
+    if (node) {
+      node.value = value;
+    }
+  }
+
   function initialiseComposer(element) {
     if (element.dataset.assetComposerInitialised === "true") {
       return;
@@ -145,7 +167,7 @@
         return;
       }
 
-      const fileInput = element.querySelector(".asset-composer__file");
+      const fileInput = element.querySelector("[data-asset-composer-input='file']");
       const filename = element.querySelector("[data-asset-composer-target='filename']");
       const resetButton = element.querySelector("[data-asset-composer-action='reset']");
       const clearButton = element.querySelector("[data-asset-composer-action='clear']");
@@ -157,6 +179,15 @@
         rectHeight: element.querySelector("[data-asset-composer-metric='rectHeight']"),
         rectX: element.querySelector("[data-asset-composer-metric='rectX']"),
         rectY: element.querySelector("[data-asset-composer-metric='rectY']"),
+      };
+      const hiddenInputs = {
+        canvasWidth: element.querySelector("[data-asset-composer-field='canvasWidth']"),
+        canvasHeight: element.querySelector("[data-asset-composer-field='canvasHeight']"),
+        rectX: element.querySelector("[data-asset-composer-field='rectX']"),
+        rectY: element.querySelector("[data-asset-composer-field='rectY']"),
+        rectWidth: element.querySelector("[data-asset-composer-field='rectWidth']"),
+        rectHeight: element.querySelector("[data-asset-composer-field='rectHeight']"),
+        generatedImage: element.querySelector("[data-asset-composer-field='generatedImage']"),
       };
 
       let backgroundDataUrl = null;
@@ -210,6 +241,11 @@
           fabricCanvas.remove(rectangle);
           rectangle = null;
         }
+        setHiddenValue(hiddenInputs.rectWidth, "0");
+        setHiddenValue(hiddenInputs.rectHeight, "0");
+        setHiddenValue(hiddenInputs.rectX, "0");
+        setHiddenValue(hiddenInputs.rectY, "0");
+        setHiddenValue(hiddenInputs.generatedImage, "");
         updateMetrics();
         fabricCanvas.requestRenderAll();
       }
@@ -217,7 +253,9 @@
       function clearCanvas() {
         backgroundDataUrl = null;
         backgroundImage = null;
-        filename.textContent = "No file chosen";
+        if (filename) {
+          filename.textContent = "No file chosen";
+        }
         clearRectangle();
         fabricCanvas.clear();
         resetCanvasSize(INITIAL_WIDTH, INITIAL_HEIGHT);
@@ -228,7 +266,16 @@
         if (downloadLink) {
           downloadLink.hidden = true;
           downloadLink.removeAttribute("href");
+          downloadLink.removeAttribute("download");
         }
+        setHiddenValue(hiddenInputs.canvasWidth, "0");
+        setHiddenValue(hiddenInputs.canvasHeight, "0");
+        setHiddenValue(hiddenInputs.rectWidth, "0");
+        setHiddenValue(hiddenInputs.rectHeight, "0");
+        setHiddenValue(hiddenInputs.rectX, "0");
+        setHiddenValue(hiddenInputs.rectY, "0");
+        setHiddenValue(hiddenInputs.generatedImage, "");
+        setStatus("", "");
       }
 
       function applyBackground(img) {
@@ -261,7 +308,9 @@
           clearCanvas();
           return;
         }
-        filename.textContent = file.name;
+        if (filename) {
+          filename.textContent = file.name;
+        }
         const reader = new FileReader();
         reader.addEventListener("load", function(event) {
           const result = event.target && event.target.result;
@@ -286,10 +335,12 @@
 
       clearCanvas();
 
-      fileInput.addEventListener("change", function(event) {
-        const file = event.target.files && event.target.files[0];
-        handleFile(file);
-      });
+      if (fileInput) {
+        fileInput.addEventListener("change", function(event) {
+          const file = event.target.files && event.target.files[0];
+          handleFile(file);
+        });
+      }
 
       resetButton.addEventListener("click", function() {
         clearRectangle();
@@ -349,97 +400,50 @@
         updateMetrics();
       });
 
-      fabricCanvas.on("object:modified", function(event) {
-        if (event.target) {
-          rectangle = event.target;
-        }
-        updateMetrics();
+      ["object:modified", "object:scaling", "object:moving", "selection:created", "selection:updated"].forEach(function(eventName) {
+        fabricCanvas.on(eventName, function(event) {
+          if (event.target) {
+            rectangle = event.target;
+          }
+          updateMetrics();
+        });
       });
-      fabricCanvas.on("object:scaling", function(event) {
-        if (event.target) {
-          rectangle = event.target;
-        }
-        updateMetrics();
-      });
-      fabricCanvas.on("object:moving", function(event) {
-        if (event.target) {
-          rectangle = event.target;
-        }
-        updateMetrics();
-      });
-      fabricCanvas.on("selection:created", function(event) {
-        if (event.selected && event.selected[0]) {
-          rectangle = event.selected[0];
-        }
-        updateMetrics();
-      });
-      fabricCanvas.on("selection:updated", function(event) {
-        if (event.selected && event.selected[0]) {
-          rectangle = event.selected[0];
-        }
-        updateMetrics();
-      });
+
       fabricCanvas.on("selection:cleared", updateMetrics);
 
       saveButton.addEventListener("click", function() {
         if (!backgroundImage || !rectangle) {
           return;
         }
-        setStatus("Saving…", "info");
-        saveButton.disabled = true;
 
         const rectWidth = Math.round(rectangle.getScaledWidth());
         const rectHeight = Math.round(rectangle.getScaledHeight());
         const rectLeft = Math.round(rectangle.left);
         const rectTop = Math.round(rectangle.top);
+        const canvasWidth = Math.round(fabricCanvas.getWidth());
+        const canvasHeight = Math.round(fabricCanvas.getHeight());
+        const dataUrl = fabricCanvas.toDataURL({ format: "png", enableRetinaScaling: false });
 
-        const payload = {
-          rect_width: rectWidth,
-          rect_height: rectHeight,
-          rect_x: rectLeft,
-          rect_y: rectTop,
-          canvas_width: Math.round(fabricCanvas.getWidth()),
-          canvas_height: Math.round(fabricCanvas.getHeight()),
-          source_image: backgroundDataUrl,
-          generated_image: fabricCanvas.toDataURL({ format: "png", enableRetinaScaling: false }),
-          filename: filename.textContent,
-        };
+        setHiddenValue(hiddenInputs.rectWidth, rectWidth);
+        setHiddenValue(hiddenInputs.rectHeight, rectHeight);
+        setHiddenValue(hiddenInputs.rectX, rectLeft);
+        setHiddenValue(hiddenInputs.rectY, rectTop);
+        setHiddenValue(hiddenInputs.canvasWidth, canvasWidth);
+        setHiddenValue(hiddenInputs.canvasHeight, canvasHeight);
+        setHiddenValue(hiddenInputs.generatedImage, dataUrl);
 
-        const pageId = element.dataset.assetComposerPageId;
-        if (!pageId) {
-          setStatus("Save is only available after the page has been created.", "error");
-          saveButton.disabled = false;
-          return;
+        if (downloadLink) {
+          downloadLink.href = dataUrl;
+          if (filename && filename.textContent) {
+            const base = filename.textContent.replace(/\.[^.]+$/, "");
+            downloadLink.download = base + "-composition.png";
+          } else {
+            downloadLink.download = "composition.png";
+          }
+          downloadLink.hidden = false;
         }
 
-        fetch(`/admin/asset-composer/${pageId}/save/`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRFToken": getCookie("csrftoken") || "",
-          },
-          body: JSON.stringify(payload),
-        })
-          .then(function(response) {
-            if (!response.ok) {
-              throw new Error(`Save failed with status ${response.status}`);
-            }
-            return response.json();
-          })
-          .then(function(data) {
-            setStatus("Composition saved.", "success");
-            if (downloadLink && data.generated_url) {
-              downloadLink.href = data.generated_url;
-              downloadLink.hidden = false;
-            }
-          })
-          .catch(function(error) {
-            console.error(error);
-            setStatus("Unable to save composition.", "error");
-          })
-          .finally(function() {
-            saveButton.disabled = false;
-          });
+        setStatus("Rectangle stored. Save or publish the page to persist your changes.", "success");
       });
 
       const initialData = decodeInitialData(element);
@@ -457,7 +461,9 @@
               backgroundDataUrl = event.target.result;
               const img = new Image();
               img.onload = function() {
-                filename.textContent = initialData.filename || "Stored image";
+                if (filename) {
+                  filename.textContent = initialData.filename || "Stored image";
+                }
                 applyBackground(img);
                 rectangle = createRectangle(initialData.rect_x || 0, initialData.rect_y || 0);
                 rectangle.set({
@@ -470,9 +476,25 @@
                 fabricCanvas.requestRenderAll();
                 updateMetrics();
                 enableControls(true);
+                setHiddenValue(hiddenInputs.rectWidth, initialData.rect_width || 0);
+                setHiddenValue(hiddenInputs.rectHeight, initialData.rect_height || 0);
+                setHiddenValue(hiddenInputs.rectX, initialData.rect_x || 0);
+                setHiddenValue(hiddenInputs.rectY, initialData.rect_y || 0);
+                setHiddenValue(
+                  hiddenInputs.canvasWidth,
+                  initialData.canvas_width || Math.round(fabricCanvas.getWidth()),
+                );
+                setHiddenValue(
+                  hiddenInputs.canvasHeight,
+                  initialData.canvas_height || Math.round(fabricCanvas.getHeight()),
+                );
                 if (downloadLink && initialData.generated_url) {
                   downloadLink.href = initialData.generated_url;
                   downloadLink.hidden = false;
+                  if (filename && filename.textContent) {
+                    const base = filename.textContent.replace(/\.[^.]+$/, "");
+                    downloadLink.download = base + "-composition.png";
+                  }
                 }
               };
               img.src = backgroundDataUrl;
@@ -524,6 +546,17 @@
     gap: 1rem;
   }
 
+  .asset-composer__hidden-fields {
+    display: none;
+  }
+
+  .asset-composer__errors {
+    margin: 0;
+    padding-left: 1.25rem;
+    color: #b91c1c;
+    font-size: 0.9rem;
+  }
+
   .asset-composer__help {
     margin: 0.25rem 0 0;
     color: var(--w-color-text-subtle, #555);
@@ -535,6 +568,19 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem;
+  }
+
+  .asset-composer__upload {
+    position: relative;
+    overflow: hidden;
+    cursor: pointer;
+  }
+
+  .asset-composer__file {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
   }
 
   .asset-composer__filename {

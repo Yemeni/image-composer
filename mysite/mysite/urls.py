@@ -6,14 +6,12 @@ from wagtail import urls as wagtail_urls
 from wagtail.admin import urls as wagtailadmin_urls
 from wagtail.documents import urls as wagtaildocs_urls
 
-from composer.views import save_composition
 from home.views import home as home_view
 from search import views as search_views
 
 urlpatterns = [
     path("django-admin/", admin.site.urls),
     path("", home_view, name="home"),
-    path("admin/asset-composer/<int:page_id>/save/", save_composition, name="asset-composer-save"),
     path("admin/", include(wagtailadmin_urls)),
     path("documents/", include(wagtaildocs_urls)),
     path("search/", search_views.search, name="search"),

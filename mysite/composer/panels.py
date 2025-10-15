@@ -14,19 +14,26 @@ class ComposerPanel(Panel):
 
         def get_context_data(self, parent_context):
             context = super().get_context_data(parent_context)
-            instance = parent_context.get("instance")
+            form = parent_context.get("form")
+            instance = None
+            if form is not None:
+                instance = getattr(form, "instance", None)
+            if instance is None:
+                instance = parent_context.get("instance")
+
+            context["form"] = form
             context["instance"] = instance
-            composition = None
-            if instance is not None and instance.pk:
-                composition = (
-                    ImageComposition.objects.filter(page=instance)
-                    .order_by("-updated_at")
-                    .first()
-                )
-            context["composition"] = composition
-            context["composition_data"] = composition.as_dict() if composition else None
+
+            composition_data = None
+            if instance is not None and hasattr(instance, "as_dict"):
+                composition_data = instance.as_dict()
+
+            context["composition_data"] = composition_data
             return context
 
 
 # Backwards compatibility for earlier imports
 ImageComposerPanel = ComposerPanel
+
+
+ImageComposition.panels = [ComposerPanel()]

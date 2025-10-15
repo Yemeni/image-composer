@@ -3,6 +3,8 @@
 import django.db.models.deletion
 from django.db import migrations, models
 
+import modelcluster.fields
+
 
 class Migration(migrations.Migration):
 
@@ -25,19 +27,26 @@ class Migration(migrations.Migration):
                         verbose_name="ID",
                     ),
                 ),
-                ("source_image", models.ImageField(upload_to="composer/source/")),
-                ("generated_image", models.ImageField(upload_to="composer/generated/")),
-                ("canvas_width", models.PositiveIntegerField()),
-                ("canvas_height", models.PositiveIntegerField()),
-                ("rect_x", models.PositiveIntegerField()),
-                ("rect_y", models.PositiveIntegerField()),
-                ("rect_width", models.PositiveIntegerField()),
-                ("rect_height", models.PositiveIntegerField()),
+                ("sort_order", models.IntegerField(blank=True, editable=False, null=True)),
+                (
+                    "source_image",
+                    models.ImageField(blank=True, null=True, upload_to="composer/source/"),
+                ),
+                ("canvas_width", models.PositiveIntegerField(default=0)),
+                ("canvas_height", models.PositiveIntegerField(default=0)),
+                ("rect_x", models.PositiveIntegerField(default=0)),
+                ("rect_y", models.PositiveIntegerField(default=0)),
+                ("rect_width", models.PositiveIntegerField(default=0)),
+                ("rect_height", models.PositiveIntegerField(default=0)),
+                (
+                    "generated_image",
+                    models.ImageField(blank=True, upload_to="composer/generated/"),
+                ),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
                 (
                     "page",
-                    models.ForeignKey(
+                    modelcluster.fields.ParentalKey(
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="image_compositions",
                         to="home.homepage",
@@ -45,7 +54,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ["-updated_at"],
+                "ordering": ["sort_order"],
             },
         ),
     ]
